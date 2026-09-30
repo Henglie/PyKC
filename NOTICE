@@ -1,0 +1,49 @@
+NOTICE — Python 快拆（PyKC）第三方组件清单
+
+本项目按「仓库内 vendored（进 git）」与「运行时装配（third_party/，不进 git）」两类集成第三方组件。
+各组件保留其原始许可与版权声明；GPL 系组件均为独立进程调用的独立程序，其源码与许可随发行包 third_party/ 目录原样附带。
+
+━━━ 一、仓库内 vendored（web/third_party/）━━━
+
+@material/web（Material Web Components, Google）
+  用途：官方 Material 3 Web 组件库（用户指定直接引用官方前端库）
+  许可：Apache-2.0  https://github.com/material-components/material-web
+
+@material/material-color-utilities（Google）
+  用途：M3 动态取色（种子色 → tonal 色阶），本地计算零外发
+  许可：Apache-2.0  https://github.com/material-foundation/material-color-utilities
+
+Material Symbols（Google）
+  用途：界面图标（内联 SVG，rounded weight 400）
+  许可：Apache-2.0  https://github.com/google/material-design-icons
+
+━━━ 二、运行时装配（pip 安装或脚本下载进 third_party/）━━━
+
+Flask / Werkzeug / 其余 pip 依赖
+  见 requirements.txt，许可证以各包元数据为准（Flask/Werkzeug 为 BSD-3-Clause）
+
+pyinstxtractor-ng
+  用途：PyInstaller 解包（exe/elf）
+  许可：GPL-3.0  https://github.com/pyinstxtractor/pyinstxtractor-ng
+
+uncompyle6 / xdis
+  用途：Python 2.7–3.8 字节码还原
+  许可：GPL-3.0（以包内元数据为准）  https://github.com/rocky/uncompyle6
+
+decompyle3
+  用途：Python 3.7–3.8 字节码还原
+  许可：以包内元数据为准  https://github.com/rocky/decompyle3
+
+pycdc（Decompyle++）
+  用途：3.9+ 本地反编译兜底（C++ 编译二进制）
+  许可：以源码仓 LICENSE 文件为准  https://github.com/zrax/pycdc
+
+pylingual
+  用途：Python 3.7–3.13 反编译（本地部署，模型来自 HuggingFace syssec-utd）
+  许可：GPL-3.0  https://github.com/syssec-utd/pylingual
+  说明：代码与模型由装配脚本下载到 third_party/，模型许可以其 HuggingFace 页面为准
+
+━━━ 三、合规说明 ━━
+
+- GPL 系组件以独立程序方式经 subprocess 调用，未做任何修改；发行时随包提供其完整对应源码或获取方式
+- 本项目本体（backend/ web/ 点我启动.py）为 MIT；third_party/ 内各组件归各自许可管辖

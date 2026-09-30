@@ -1,0 +1,40 @@
+# Python 快拆 PyKC
+
+# ── 内部文档（不进公开仓库）──
+PROGRESS.md
+多Agent协作.md
+
+# ── 运行时装配的外部工具（GPL 隔离区，主仓保持零 GPL 代码）──
+third_party/
+
+# ── 运行期工作区（任务文件/解包产物/还原源码）──
+工作区/
+workspace/
+
+# ── 通用 ──
+*.log
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── Python ──
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+
+# ── Node / 前端 ──
+node_modules/
+dist/
+.cache/
+
+# ── 测试产物 ──
+临时/
+
+# ── IDE ──
+.idea/
+*.iml
+.vscode/

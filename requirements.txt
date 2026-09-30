@@ -1,0 +1,6 @@
+flask>=3.0
+pyinstxtractor-ng>=2024.8
+uncompyle6>=3.9
+decompyle3>=3.9
+xdis>=6.0
+send2trash>=1.8

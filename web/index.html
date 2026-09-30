@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Python 快拆 · PyKC</title>
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2' y='2' width='13' height='13' rx='4' fill='%233776AB'/%3E%3Crect x='9' y='9' width='13' height='13' rx='4' fill='%23FFD43B'/%3E%3C/svg%3E">
+  <script type="importmap">
+  {
+    "imports": {
+      "lit": "./third_party/lit/index.js",
+      "lit/": "./third_party/lit/",
+      "lit-html": "./third_party/lit-html/lit-html.js",
+      "lit-html/": "./third_party/lit-html/",
+      "lit-element": "./third_party/lit-element/index.js",
+      "lit-element/": "./third_party/lit-element/",
+      "@lit/reactive-element": "./third_party/@lit/reactive-element/reactive-element.js",
+      "@lit/reactive-element/": "./third_party/@lit/reactive-element/",
+      "@lit/context": "./third_party/@lit/context/index.js",
+      "@lit/context/": "./third_party/@lit/context/",
+      "tslib": "./third_party/tslib/tslib.es6.js",
+      "tslib/": "./third_party/tslib/",
+      "@material/web/": "./third_party/@material/web/"
+    }
+  }
+  </script>
+  <link rel="stylesheet" href="src/style.css">
+  <script type="module" src="src/main.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="2" y="2" width="13" height="13" rx="4" class="logo-blue"></rect>
+        <rect x="9" y="9" width="13" height="13" rx="4" class="logo-yellow"></rect>
+      </svg>
+      <span class="brand-name" data-i18n="app.title">Python 快拆</span>
+      <span class="brand-ver" id="ver">v0.0.0</span>
+    </div>
+    <div class="topbar-actions">
+      <md-icon-button id="btnSeed" data-tip="theme.seed">
+        <span class="i" data-icon="palette"></span>
+      </md-icon-button>
+      <md-icon-button id="btnTheme" data-tip="theme.auto">
+        <span class="i" data-icon="brightness_auto"></span>
+      </md-icon-button>
+      <md-icon-button id="btnLang">
+        <span class="lang-label" id="langLabel">EN</span>
+      </md-icon-button>
+    </div>
+    <div class="seed-menu" id="seedMenu" hidden></div>
+  </header>
+
+  <main class="page">
+    <!-- 拖放 / 一键拆解 -->
+    <section class="hero card">
+      <div class="dropzone" id="dropzone" tabindex="0" role="button">
+        <span class="dz-icon" data-icon="upload"></span>
+        <div class="dz-text">
+          <div class="dz-title" data-i18n="drop.title">拖入文件开始</div>
+          <div class="dz-sub" data-i18n="drop.hint">支持 PyInstaller / py2exe / cx_Freeze / zipapp / Nuitka / .pyc</div>
+        </div>
+        <md-filled-tonal-button id="btnBrowse" class="dz-browse">
+          <span class="i" data-icon="folder_open" slot="icon"></span>
+          <span data-i18n="drop.browse">选择文件</span>
+        </md-filled-tonal-button>
+        <input type="file" id="fileInput" hidden>
+      </div>
+
+      <div class="filebar" id="filebar" hidden>
+        <span class="i small" data-icon="description"></span>
+        <span class="filebar-name" id="fileName"></span>
+        <span class="filebar-size dim" id="fileSize"></span>
+        <span class="grow"></span>
+        <md-icon-button id="btnClearFile">
+          <span class="i" data-icon="close"></span>
+        </md-icon-button>
+      </div>
+
+      <div class="runbar">
+        <div class="runbar-progress" id="progressWrap" hidden>
+          <md-linear-progress id="progress" value="0"></md-linear-progress>
+          <div class="stageline">
+            <span id="stageLabel" class="stage-label"></span>
+            <span id="stageDetail" class="dim ellipsis"></span>
+            <span class="grow"></span>
+            <span id="stagePercent" class="stage-pct"></span>
+          </div>
+        </div>
+        <div class="runbar-actions">
+          <md-filled-button id="btnRun" disabled>
+            <span class="i" data-icon="bolt" slot="icon"></span>
+            <span data-i18n="btn.tear">一键拆解</span>
+          </md-filled-button>
+          <md-outlined-button id="btnCancel" hidden>
+            <span class="i" data-icon="cancel" slot="icon"></span>
+            <span data-i18n="btn.cancel">取消</span>
+          </md-outlined-button>
+        </div>
+        <div class="logline dim ellipsis" id="logline" hidden></div>
+      </div>
+    </section>
+
+    <!-- 结果 -->
+    <section class="card result" id="resultCard" hidden>
+      <div class="chips" id="resultChips"></div>
+
+      <div class="preview">
+        <div class="preview-head">
+          <span class="i small" data-icon="code"></span>
+          <span id="previewName" class="preview-name"></span>
+          <span class="preview-badge" id="previewTool"></span>
+          <span class="preview-badge" id="previewVer"></span>
+          <span class="grow"></span>
+          <md-icon-button id="btnCopy" data-tip="preview.copy">
+            <span class="i" data-icon="terminal"></span>
+          </md-icon-button>
+        </div>
+        <pre class="preview-code" id="previewCode"></pre>
+      </div>
+
+      <div class="downloads">
+        <md-filled-button id="dlSource" disabled>
+          <span class="i" data-icon="code" slot="icon"></span>
+          <span data-i18n="download.source">下载源码文件</span>
+        </md-filled-button>
+        <md-filled-tonal-button id="dlUnpacked" disabled>
+          <span class="i" data-icon="folder_zip" slot="icon"></span>
+          <span data-i18n="download.unpacked">下载解包文件</span>
+        </md-filled-tonal-button>
+      </div>
+    </section>
+
+    <!-- 手动模式 -->
+    <section class="card manual" id="manualCard">
+      <div class="card-head">
+        <span class="i" data-icon="tune"></span>
+        <span data-i18n="manual.title">手动模式</span>
+        <span class="dim manual-hint" data-i18n="manual.hint"></span>
+      </div>
+      <div class="manual-row">
+        <label class="field">
+          <span class="field-label" data-i18n="manual.unpacker">解包工具</span>
+          <md-outlined-select id="selUnpacker"></md-outlined-select>
+        </label>
+        <label class="field">
+          <span class="field-label" data-i18n="manual.decompiler">反编译工具</span>
+          <md-outlined-select id="selDecompiler"></md-outlined-select>
+        </label>
+        <md-filled-tonal-button id="btnRerun" disabled>
+          <span class="i" data-icon="refresh" slot="icon"></span>
+          <span data-i18n="manual.run">按我的选择重跑</span>
+        </md-filled-tonal-button>
+      </div>
+    </section>
+
+    <!-- 工具箱状态 -->
+    <section class="card tools" id="toolsCard">
+      <div class="card-head">
+        <span class="i" data-icon="science"></span>
+        <span data-i18n="tools.title">工具箱状态</span>
+        <span class="dim" data-i18n="tools.howto"></span>
+      </div>
+      <div class="chips" id="toolsChips"></div>
+    </section>
+  </main>
+
+  <footer class="foot dim" id="foot"></footer>
+
+  <div class="toast" id="toast" hidden></div>
+</body>
+</html>

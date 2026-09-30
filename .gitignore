@@ -5,7 +5,8 @@ PROGRESS.md
 多Agent协作.md
 
 # ── 运行时装配的外部工具（GPL 隔离区，主仓保持零 GPL 代码）──
-third_party/
+# 只忽略仓库根的 third_party/；web/third_party/ 是 vendored 官方前端库（Apache/BSD），必须进 git
+/third_party/
 
 # ── 运行期工作区（任务文件/解包产物/还原源码）──
 工作区/
@@ -38,3 +39,6 @@ dist/
 .idea/
 *.iml
 .vscode/
+
+# vendored 前端库的 sourcemap 不进 git（运行无用，占一半体积）
+web/third_party/**/*.js.map

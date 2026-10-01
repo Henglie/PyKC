@@ -23,10 +23,13 @@ class PyInstallerUnpacker(BaseUnpacker):
         out_root = os.path.join(workdir, config.EXTRACT_SUBDIR)
         os.makedirs(out_root, exist_ok=True)
 
+        # 解包超时随体积放大：基础 10 分钟 + 每 MB 2 秒（500MB 级 onefile 不至于误杀）
+        size_mb = max(1, os.path.getsize(file_path) // (1 << 20))
+        timeout = config.UNPACK_TIMEOUT + size_mb * 2
         rc, _out, err, timed_out = proc.run_tool(
             job,
             proc.python_tool_args("pyinstxtractor_ng", [file_path]),
-            cwd=out_root, timeout=config.UNPACK_TIMEOUT)
+            cwd=out_root, timeout=timeout)
 
         if timed_out:
             raise TimeoutError("pyinstxtractor-ng timeout")

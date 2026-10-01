@@ -7,8 +7,11 @@ let lang = localStorage.getItem('pykc-lang')
   || (navigator.language && navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'en');
 if (!TABLES[lang]) lang = 'zh';
 
-export function t(key, params) {
-  let s = (TABLES[lang] && TABLES[lang][key]) ?? zh[key] ?? key;
+export function t(key, params, fallback) {
+  let s = (TABLES[lang] && TABLES[lang][key]) ?? zh[key];
+  if (s === undefined) {
+    s = fallback !== undefined ? fallback : key;
+  }
   if (params) {
     for (const [k, v] of Object.entries(params)) {
       s = s.replaceAll(`{${k}}`, String(v));

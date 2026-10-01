@@ -1,9 +1,10 @@
 """子进程工具执行：统一超时、取消、编码处理。
 
-所有外部工具（解包器/反编译器）都是独立进程调用——既是架构红线（GPL 隔离），
-也换来每个文件独立超时与可取消。
+所有外部工具（解包器/反编译器）都是独立进程调用——超时可控、可取消，
+也顺带把故障（崩溃/挂死）隔离在进程边界内。
 """
 import os
+import signal
 import subprocess
 
 from . import config
@@ -17,6 +18,46 @@ def _base_env() -> dict:
     return env
 
 
+def _popen_kwargs() -> dict:
+    if os.name == "nt":
+        # 外部工具绝不弹窗（控制台闪窗/断言框都尽量压制；弹窗会挂死等待交互）
+        return {"creationflags": subprocess.CREATE_NO_WINDOW}
+    # POSIX 建新进程组，超时/取消可整组击杀
+    return {"start_new_session": True}
+
+
+def kill_tree(proc):
+    """杀掉子进程及其全部后代。
+
+    Windows 上 venv 的 CLI 启动器会再拉真解释器子进程，只杀壳会留孤儿
+    继续吃 CPU——必须 taskkill /T；POSIX 走进程组。
+    """
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            return
+        except OSError:
+            pass
+        try:
+            proc.kill()
+        except OSError:
+            pass
+    else:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except (OSError, ProcessLookupError):
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+
 def run_tool(job, args, cwd=None, timeout=config.PER_FILE_TIMEOUT, stdout_to_file=None):
     """跑一个外部工具。
 
@@ -25,10 +66,6 @@ def run_tool(job, args, cwd=None, timeout=config.PER_FILE_TIMEOUT, stdout_to_fil
     """
     timed_out = False
     out_fh = None
-    popen_kwargs = {}
-    if os.name == "nt":
-        # 外部工具绝不弹窗（控制台闪窗/断言框都尽量压制；弹窗会挂死等待交互）
-        popen_kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
     try:
         out_fh = open(stdout_to_file, "wb") if stdout_to_file else subprocess.PIPE
         proc = subprocess.Popen(
@@ -37,14 +74,14 @@ def run_tool(job, args, cwd=None, timeout=config.PER_FILE_TIMEOUT, stdout_to_fil
             stdout=out_fh if stdout_to_file else subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=_base_env(),
-            **popen_kwargs,
+            **_popen_kwargs(),
         )
         job.current_procs.add(proc)
         try:
             _out, _err = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
-            _kill(proc)
+            kill_tree(proc)
             _out, _err = proc.communicate()
         rc = proc.returncode
     finally:
@@ -61,13 +98,6 @@ def run_tool(job, args, cwd=None, timeout=config.PER_FILE_TIMEOUT, stdout_to_fil
     if job.cancel_requested:
         raise JobCanceled()
     return rc, out_text, err_text, timed_out
-
-
-def _kill(proc):
-    try:
-        proc.kill()
-    except OSError:
-        pass
 
 
 class JobCanceled(Exception):

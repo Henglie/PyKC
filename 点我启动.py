@@ -82,6 +82,15 @@ def ensure_deps(vp: str):
     r = subprocess.run([vp, "-c", ";".join(need)], capture_output=True, timeout=120)
     if r.returncode == 0:
         return
+    # 离线发行包自带 wheels 优先用（无网也能装）；装不全再回退在线
+    wheels = os.path.join(ROOT, "wheels")
+    if os.path.isdir(wheels) and os.listdir(wheels):
+        log("使用离线依赖包装配……")
+        r = run_quiet(vp, ["-m", "pip", "install", "--disable-pip-version-check",
+                           "--no-index", "--find-links", wheels, "-r", REQS])
+        if r.returncode == 0:
+            return
+        log("离线装配不全，转在线……")
     log("首次运行：装配工具链（pip 安装，需联网）……")
     r = run_quiet(vp, ["-m", "pip", "install", "--disable-pip-version-check", "-r", REQS])
     if r.returncode != 0:

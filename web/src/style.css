@@ -286,3 +286,48 @@ md-outlined-select { min-width: 220px; --md-outlined-text-field-input-font-size:
 @media (prefers-reduced-motion: reduce) {
   * { transition-duration: 0.01ms !important; }
 }
+
+/* ───────────────────────── 结果提示条 / 截断徽标 ───────────────────────── */
+.notes { display: flex; flex-direction: column; gap: 6px; }
+.note-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  font-size: 13px;
+  background: color-mix(in srgb, var(--md-sys-color-tertiary) 14%, var(--md-sys-color-surface-container));
+  color: var(--md-sys-color-on-surface);
+}
+.note-item .i.small svg { width: 15px; height: 15px; flex: none; }
+
+/* ───────────────────────── 最近任务 ───────────────────────── */
+.recent-hint { font-size: 12px; font-weight: 400; }
+.recent-list { display: flex; flex-direction: column; gap: 4px; }
+.recent-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: var(--r-md);
+  font-size: 13px;
+}
+.recent-item:hover { background: var(--md-sys-color-surface-container); }
+.recent-name { font-weight: 600; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-time { font-size: 12px; }
+.badge {
+  padding: 2px 8px;
+  border-radius: var(--r-full);
+  font-size: 11px;
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+.badge.ok { background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); }
+.badge.bad { background: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container); }
+
+/* ───────────────────────── 语法着色 ───────────────────────── */
+.preview-code .tok-k { color: var(--md-sys-color-primary); font-weight: 600; }
+.preview-code .tok-s { color: var(--md-sys-color-tertiary); }
+.preview-code .tok-c { color: var(--md-sys-color-outline); font-style: italic; }
+.preview-code .tok-n { color: var(--md-sys-color-secondary); }
+.preview-code .tok-b { color: var(--md-sys-color-on-surface-variant); }

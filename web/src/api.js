@@ -25,7 +25,9 @@ export const api = {
     }).then(jsonOf);
   },
   cancelJob: (id) => fetch(`/api/job/${id}/cancel`, { method: 'POST' }).then(jsonOf),
+  cleanupJob: (id) => fetch(`/api/job/${id}/cleanup`, { method: 'POST' }).then(jsonOf),
   job: (id) => fetch(`/api/job/${id}`).then(jsonOf),
+  jobs: () => fetch('/api/jobs').then(jsonOf),
   preview: (id) => fetch(`/api/job/${id}/preview`).then(jsonOf),
   eventsUrl: (id) => `/api/job/${id}/events`,
   downloadUrl: (id, which) => `/api/job/${id}/download/${which}`,

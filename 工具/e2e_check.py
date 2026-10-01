@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""E2E 判据脚本：自建测试 exe → 调 API 拆解 → 断言全链。
+"""E2E 判据脚本：测试样本 → 调 API 拆解 → 断言全链。
 
-用法：.venv/Scripts/python.exe 工具/e2e_check.py [--exe 临时/样本/dist/sample_app.exe]
-判据（全过 = PASS）：
-  1. 识别为 pyinstaller 且版本 3.11
+用法：.venv/Scripts/python.exe 工具/e2e_check.py [--exe 路径（可重复）]
+不传 --exe 时自动使用已有的全部样本（3.11 与 3.8 各一，若存在）。
+判据（每个样本全过 = PASS）：
+  1. 识别为 pyinstaller 且版本正确（文件名带 38 → 3.8，否则 3.11）
   2. 主 pyc 还原成功且源码含锚点 kuaichai_marker_feature
   3. 预览接口返回主脚本源码
   4. 两个下载 zip 存在、可解压、非空
@@ -22,6 +23,10 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE = "http://127.0.0.1:8765"
 ANCHOR = "kuaichai_marker_feature"
+DEFAULT_SAMPLES = [
+    os.path.join(ROOT, "临时", "样本", "dist", "sample_app.exe"),
+    os.path.join(ROOT, "临时", "样本", "dist38", "sample_app38.exe"),
+]
 
 
 def post_json(url, obj, timeout=60):
@@ -55,16 +60,36 @@ def wait_job(jid, timeout=600):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--exe", default=os.path.join(ROOT, "临时", "样本", "dist", "sample_app.exe"))
+    parser.add_argument("--exe", action="append", default=None,
+                        help="测试样本路径，可重复；缺省用已有全部样本")
     args = parser.parse_args()
 
+    exes = args.exe or [p for p in DEFAULT_SAMPLES if os.path.isfile(p)]
+    if not exes:
+        print("没有可用样本（先按 README/PROGRESS 造样本）")
+        sys.exit(2)
+
+    all_results = []
+    for exe in exes:
+        print(f"\n===== 样本 {os.path.basename(exe)} =====")
+        all_results.extend(run_sample(exe))
+
+    fails = [n for n, ok, _ in all_results if not ok]
+    total = len(all_results)
+    print(f"\n{'=' * 40}\n{'ALL PASS' if not fails else 'FAILED: ' + ', '.join(fails)}"
+          f"（{total - len(fails)}/{total}）")
+    sys.exit(1 if fails else 0)
+
+
+def run_sample(exe_path: str) -> list:
+    expected_ver = "3.8" if "38" in os.path.basename(exe_path) else "3.11"
     results = []
 
     def check(name, ok, detail=""):
-        results.append((name, ok, detail))
+        results.append((f"{os.path.basename(exe_path)}:{name}", ok, detail))
         print(f"{'PASS' if ok else 'FAIL'}  {name}  {detail}")
 
-    job = upload(args.exe)
+    job = upload(exe_path)
     jid = job["job_id"]
     print(f"job {jid}  {job['name']}  {job['size']} bytes")
     post_json(f"{BASE}/api/job/{jid}/start", {"mode": "auto"})
@@ -74,7 +99,7 @@ def main():
     check("任务状态 done", snap["state"] == "done", snap.get("error") or "")
     ident = r.get("identification", {})
     check("识别 PyInstaller", ident.get("packager") == "pyinstaller", str(ident))
-    check("识别 Python 3.11", (r.get("python_version") or "").startswith("3.11"),
+    check(f"识别 Python {expected_ver}", (r.get("python_version") or "").startswith(expected_ver),
           str(r.get("python_version")))
 
     main_info = r.get("main") or {}
@@ -103,11 +128,7 @@ def main():
             check(f"下载 {which} zip 非空", len(names) > 0, f"{len(names)} entries")
         except Exception as exc:
             check(f"下载 {which} zip 非空", False, str(exc))
-
-    fails = [n for n, ok, _ in results if not ok]
-    print(f"\n{'=' * 40}\n{'ALL PASS' if not fails else 'FAILED: ' + ', '.join(fails)}"
-          f"（{len(results) - len(fails)}/{len(results)}）")
-    sys.exit(1 if fails else 0)
+    return results
 
 
 if __name__ == "__main__":

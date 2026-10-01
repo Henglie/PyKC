@@ -112,13 +112,10 @@ class JobManager:
         job.thread.start()
 
     def request_cancel(self, job: Job) -> bool:
+        from .proc import kill_tree
         job.cancel_requested = True
         for proc in list(job.current_procs):
-            if proc.poll() is None:
-                try:
-                    proc.kill()
-                except OSError:
-                    pass
+            kill_tree(proc)
         return True
 
 

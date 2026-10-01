@@ -86,6 +86,24 @@ def api_job_cancel(job_id):
     return jsonify(ok=manager.request_cancel(job))
 
 
+@app.post("/api/job/<job_id>/cleanup")
+def api_job_cleanup(job_id):
+    """清理任务工作区（送回收站，不硬删）。"""
+    job = manager.get(job_id)
+    if job is None:
+        return jsonify(error="no_job"), 404
+    if job.thread and job.thread.is_alive():
+        return jsonify(error="running"), 409
+    from send2trash import send2trash
+    try:
+        send2trash(job.workdir)
+    except Exception as exc:
+        return jsonify(error=str(exc)), 500
+    with manager._lock:
+        manager._jobs.pop(job_id, None)
+    return jsonify(ok=True)
+
+
 @app.get("/api/job/<job_id>")
 def api_job_get(job_id):
     job = manager.get(job_id)

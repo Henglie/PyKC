@@ -3,6 +3,7 @@
 import '@material/web/button/filled-button.js';
 import '@material/web/button/filled-tonal-button.js';
 import '@material/web/button/outlined-button.js';
+import '@material/web/button/text-button.js';
 import '@material/web/iconbutton/icon-button.js';
 import '@material/web/progress/linear-progress.js';
 import '@material/web/select/outlined-select.js';
@@ -12,6 +13,7 @@ import { iconSvg, icons } from './icons.js';
 import { api } from './api.js';
 import { t, getLang, setLang, applyStaticText } from './i18n/index.js';
 import { initTheme, cycleThemeMode, setSeed, getSeed, SEEDS, PY_BLUE } from './theme.js';
+import { highlightPython } from './highlight.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -166,6 +168,7 @@ async function finishRun(ok, error, stateName) {
     $('stageDetail').textContent = friendlyError(error);
     if (stateName !== 'canceled') toast(friendlyError(error));
   }
+  loadRecent();
 }
 
 function friendlyError(error) {
@@ -210,15 +213,30 @@ async function renderResult() {
       $('previewName').textContent = p.name || '';
       $('previewTool').textContent = p.tool || '';
       $('previewVer').textContent = p.pyver || '';
-      $('previewCode').textContent = p.source || t('preview.none');
+      $('previewTrunc').hidden = !p.truncated;
+      if (p.truncated) $('previewTrunc').textContent = t('preview.truncated');
+      $('previewCode').innerHTML = highlightPython(p.source || t('preview.none'));
     } catch {
       $('previewName').textContent = '';
       $('previewTool').textContent = '';
       $('previewVer').textContent = '';
-      $('previewCode').textContent = t('preview.none');
+      $('previewTrunc').hidden = true;
+      $('previewCode').innerHTML = highlightPython(t('preview.none'));
     }
     $('dlSource').disabled = false;
     $('dlUnpacked').disabled = false;
+  }
+  // 后端提示（cx_Freeze 请拖目录 zip / py2exe 主脚本原样保留 等）
+  const notes = r.notes || [];
+  const bar = $('notesBar');
+  bar.innerHTML = '';
+  bar.hidden = notes.length === 0;
+  for (const n of notes) {
+    const item = document.createElement('div');
+    item.className = 'note-item';
+    item.innerHTML = `<span class="i small">${iconSvg('info')}</span>` +
+      `<span>${t('note.' + n, undefined, n)}</span>`;
+    bar.appendChild(item);
   }
   $('resultCard').hidden = false;
 }
@@ -273,6 +291,91 @@ function rerunManual() {
   if (u) opts.unpacker = u;
   toast(t('toast.rerun'));
   startJob(opts);
+}
+
+/* ───────── 最近任务（刷新/重开恢复） ───────── */
+const STATE_KEYS = { uploaded: 'state.uploaded', running: 'state.running',
+                     done: 'state.done', error: 'state.error', canceled: 'state.canceled' };
+
+async function loadRecent() {
+  let data;
+  try { data = await api.jobs(); } catch { return; }
+  const jobs = data.jobs || [];
+  $('recentCard').hidden = jobs.length === 0;
+  const list = $('recentList');
+  list.innerHTML = '';
+  for (const j of jobs.slice(0, 8)) {
+    const row = document.createElement('div');
+    row.className = 'recent-item';
+    const time = new Date(j.created * 1000).toLocaleString();
+    const stateCls = j.state === 'done' ? 'ok' : (j.state === 'error' ? 'bad' : '');
+    row.innerHTML =
+      `<span class="recent-name">${escapeHtml(j.name)}</span>` +
+      `<span class="badge ${stateCls}">${t(STATE_KEYS[j.state] || 'state.uploaded')}</span>` +
+      `<span class="recent-time dim">${time}</span><span class="grow"></span>`;
+    const btnView = document.createElement('md-text-button');
+    btnView.textContent = t('recent.view');
+    btnView.addEventListener('click', () => restoreJob(j.id));
+    row.appendChild(btnView);
+    if (j.state !== 'running') {
+      const btnClean = document.createElement('md-text-button');
+      btnClean.textContent = t('recent.clean');
+      btnClean.addEventListener('click', () => cleanupJob(j.id));
+      row.appendChild(btnClean);
+    }
+    list.appendChild(row);
+  }
+}
+
+async function restoreJob(id) {
+  let snap;
+  try { snap = await api.job(id); } catch { return; }
+  state.jobId = id;
+  state.file = { name: snap.name, size: 0 };
+  $('fileName').textContent = snap.name;
+  $('fileSize').textContent = '';
+  $('filebar').hidden = false;
+  $('btnRun').disabled = false;
+  $('btnRerun').disabled = false;
+  hideResult();
+  setProgressIdle();
+  if (snap.state === 'running') {
+    state.running = true;
+    $('btnRun').disabled = true;
+    $('btnCancel').hidden = false;
+    $('progressWrap').hidden = false;
+    $('progress').setAttribute('indeterminate', '');
+    $('stageLabel').textContent = t('stage.decompile');
+    connectSSE();
+  } else if (snap.state === 'done') {
+    state.result = snap.result || {};
+    await renderResult();
+    $('progressWrap').hidden = false;
+    $('progress').value = 1;
+    $('stagePercent').textContent = '100%';
+    $('stageLabel').textContent = t('state.done');
+  } else {
+    $('progressWrap').hidden = false;
+    $('stageLabel').textContent = t(STATE_KEYS[snap.state] || 'state.error');
+    $('stageDetail').textContent = friendlyError(snap.error);
+  }
+}
+
+async function cleanupJob(id) {
+  try {
+    await api.cleanupJob(id);
+  } catch (e) {
+    toast(String(e));
+    return;
+  }
+  toast(t('recent.cleaned'));
+  if (state.jobId === id) clearFile();
+  loadRecent();
+}
+
+function escapeHtml(s) {
+  return String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 }
 
 /* ───────── 主题 / 语言 / 种子色 ───────── */

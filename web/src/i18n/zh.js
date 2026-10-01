@@ -89,6 +89,22 @@ export default {
   "err.upload_first": "先拖入文件",
   "err.pick_tools": "先选好工具",
 
+  "recent.title": "最近任务",
+  "recent.empty": "暂无任务，拖入文件开始",
+  "recent.view": "查看",
+  "recent.clean": "清理",
+  "recent.cleanAll": "清理全部",
+  "recent.cleaned": "已清理",
+  "recent.restore.hint": "点击查看可恢复预览与下载",
+
+  "note.cxfreeze_needs_dir_zip": "cx_Freeze 单文件拿不到库：请把整个程序目录打包成 zip 再拖入",
+  "note.pythonscript_kept_raw": "py2exe 主脚本资源未能自动还原，原样保留在解包文件里",
+  "note.library_zip_extracted": "已解开内层 library.zip",
+  "note.zipapp_has_source_main": "入口 __main__.py 本来就是明文源码，无需反编译",
+  "note.nuitka_not_restorable": "Nuitka 已编译为 C，源码无法还原",
+
+  "preview.truncated": "内容过长已截断",
+  "state.uploaded": "已上传",
   "toast.started": "开始拆解",
   "toast.canceled": "已取消",
   "toast.rerun": "按你选的工具重跑",

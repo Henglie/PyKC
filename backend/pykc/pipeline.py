@@ -123,7 +123,7 @@ def _run(job, opts: dict):
 
     # 并行还原：文件彼此独立，子进程才是瓶颈，线程池够用
     from concurrent.futures import ThreadPoolExecutor
-    workers = max(1, min(4, os.cpu_count() or 2))
+    workers = max(2, min(8, os.cpu_count() or 4))
 
     def decompile_one(pyc: str) -> dict:
         rel = os.path.relpath(pyc, extract_dir)
@@ -212,8 +212,18 @@ def _run(job, opts: dict):
     job.progress(100, "package", "done")
 
 
+# PyInstaller 引导/运行时钩子模块，绝非用户主脚本
+_BOOT_PREFIXES = ("pyimod", "pyi_", "pyiboot")
+
+
+def _is_boot_module(name: str) -> bool:
+    low = name.lower()
+    return any(low.startswith(p) for p in _BOOT_PREFIXES)
+
+
 def _pick_main_pyc(job, extract_dir: str, pyc_files: list[str]) -> str | None:
-    """主 pyc 判定：解包根目录下的无扩展名脚本优先（与上传名同名的 > 常见入口名 > 最大）。"""
+    """主 pyc 判定：解包根目录下的可读魔数文件，排除引导模块后
+    按 同名 > 名字前缀互含 > 常见入口名 > 体积最大 排序。"""
     stem = os.path.splitext(os.path.split(job.upload_path)[1])[0].lower()
     top = []
     for name in os.listdir(extract_dir):
@@ -224,14 +234,27 @@ def _pick_main_pyc(job, extract_dir: str, pyc_files: list[str]) -> str | None:
                 top.append(p)
     if not top:
         return None
+
     def score(p):
         n = os.path.splitext(os.path.basename(p))[0].lower()
+        boot = 1 if _is_boot_module(n) else 0
         if n == stem:
-            return (0, -os.path.getsize(p))
-        if n in _MAIN_HINTS:
-            return (1, -os.path.getsize(p))
-        return (2, -os.path.getsize(p))
-    return sorted(top, key=score)[0]
+            rank = 0
+        elif stem.startswith(n) or n.startswith(stem):
+            rank = 1
+        elif n in _MAIN_HINTS:
+            rank = 2
+        else:
+            rank = 3
+        return (boot, rank, -os.path.getsize(p))
+
+    best = sorted(top, key=score)[0]
+    if _is_boot_module(os.path.splitext(os.path.basename(best))[0]):
+        # 全是引导模块（罕见）：退回体积最大的无扩展名文件
+        bare = [p for p in top if not os.path.splitext(p)[1]]
+        return (max(bare, key=os.path.getsize) if bare
+                else max(top, key=os.path.getsize))
+    return best
 
 
 def _is_stdlib_noise(rel: str, stdlib: set[str]) -> bool:

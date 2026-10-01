@@ -89,6 +89,22 @@ export default {
   "err.upload_first": "Drop a file first",
   "err.pick_tools": "Pick tools first",
 
+  "recent.title": "Recent jobs",
+  "recent.empty": "No jobs yet — drop a file to start",
+  "recent.view": "View",
+  "recent.clean": "Clean",
+  "recent.cleanAll": "Clean all",
+  "recent.cleaned": "Cleaned",
+  "recent.restore.hint": "Click view to restore preview & downloads",
+
+  "note.cxfreeze_needs_dir_zip": "cx_Freeze single file has no libs: pack the whole app folder into a zip and drop that",
+  "note.pythonscript_kept_raw": "py2exe main script resource not auto-restored; kept raw in unpacked files",
+  "note.library_zip_extracted": "Inner library.zip extracted",
+  "note.zipapp_has_source_main": "Entry __main__.py is plain source already, no decompile needed",
+  "note.nuitka_not_restorable": "Nuitka compiles to C — source is not recoverable",
+
+  "preview.truncated": "content truncated (too long)",
+  "state.uploaded": "Uploaded",
   "toast.started": "Started",
   "toast.canceled": "Canceled",
   "toast.rerun": "Rerunning with your picks",

@@ -1,7 +1,8 @@
 NOTICE — Python 快拆（PyKC）第三方组件清单
 
-本项目按「仓库内 vendored（进 git）」与「运行时装配（third_party/，不进 git）」两类集成第三方组件。
-各组件保留其原始许可与版权声明；GPL 系组件均为独立进程调用的独立程序，发行时随包附带其源码获取方式并保留原许可。
+**本项目整体采用 GPL-3.0**（2026-10-01 恒烈拍板：与依赖项目最大化许可兼容）。
+GPL 系组件因此允许 vendoring 与修改；发行时随包提供其完整对应源码或获取方式。
+宽松许可组件（Apache/BSD/MIT）在与 GPL 共同分发时按各自条款保留声明。
 
 ━━━ 一、仓库内 vendored（web/third_party/）━━━
 
@@ -67,6 +68,6 @@ Send2Trash
 
 ━━━ 三、合规说明 ━━
 
-- GPL 系组件以独立程序方式经 subprocess 调用，未修改其源码（material-color-utilities 的后缀补齐为 Apache-2.0 组件，与 GPL 无关）
-- 发行包若附带 third_party/，则其中 GPL 组件的完整对应源码随包提供（装配脚本保证可复现）
-- 本项目本体（backend/ web/ 点我启动.py 工具/）为 MIT；third_party/ 内各组件归各自许可管辖
+- 本项目本体与 GPL 系组件同以 GPL-3.0 分发；对 GPL 组件未做任何源码修改（material-color-utilities 的后缀补齐为 Apache-2.0 组件）
+- third_party/（gitignore）架构保留是为仓库体积与装配灵活性；发行包含外部工具二进制时，随包提供其完整对应源码（装配脚本可复现）
+- 宽松许可组件的原始版权与许可声明均保留在各 vendored 目录内

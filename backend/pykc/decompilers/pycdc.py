@@ -1,7 +1,7 @@
 """pycdc（Decompyle++）：3.9+ 本地兜底，C++ 二进制（third_party/bin，装配脚本放入）。"""
 from ..tools import pycdc_path
 from . import register_decompiler
-from .base import BaseDecompiler
+from .base import BaseDecompiler, validate_source
 
 
 @register_decompiler
@@ -29,4 +29,4 @@ class PycdcDecompiler(BaseDecompiler):
             f.write(text)
         if "unsupported" in res["err"].lower():
             return {"ok": False, "note": "unsupported_bytecode"}
-        return {"ok": True, "note": None}
+        return validate_source(pyc_path, out_path)

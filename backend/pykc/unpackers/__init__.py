@@ -27,3 +27,4 @@ from . import py2exe       # noqa: E402,F401
 from . import cxfreeze     # noqa: E402,F401
 from . import zipapp       # noqa: E402,F401
 from . import nuitka       # noqa: E402,F401
+from . import pyc          # noqa: E402,F401

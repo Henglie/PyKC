@@ -1,0 +1,1055 @@
+# Baseline: zrax/pycdc master b4289760970dbc399684f1e155ec6d1ea1cc787e
+# Apply from the pycdc repository root with git apply.
+# Source and authored tests only; excludes local build files and binaries.
+diff --git a/ASTNode.h b/ASTNode.h
+--- a/ASTNode.h
++++ b/ASTNode.h
+@@ -6,2 +6,5 @@
+ #include <deque>
++#include <map>
++#include <string>
++#include <stdexcept>
+ 
+@@ -258,2 +261,8 @@ public:
+     const defarg_t& kwdefargs() const { return m_kwdefargs; }
++    typedef std::map<std::string, PycRef<ASTNode>> namedarg_t;
++    const namedarg_t& kwdefaults() const { return m_kwdefaults; }
++    const namedarg_t& annotations() const { return m_annotations; }
++    void setDefaults(defarg_t values) { m_defargs = std::move(values); }
++    void setKwDefault(const std::string& name, PycRef<ASTNode> value) { m_kwdefaults[name] = std::move(value); }
++    void setAnnotation(const std::string& name, PycRef<ASTNode> value) { m_annotations[name] = std::move(value); }
+ 
+@@ -263,2 +272,4 @@ private:
+     defarg_t m_kwdefargs;
++    namedarg_t m_kwdefaults;
++    namedarg_t m_annotations;
+ };
+@@ -548,3 +559,7 @@ public:
+     void removeLast();
+-    void append(PycRef<ASTNode> node) { m_nodes.emplace_back(std::move(node)); }
++    void append(PycRef<ASTNode> node) {
++        if ((ASTNode*)node == this)
++            throw std::runtime_error("Cannot append an AST block to itself");
++        m_nodes.emplace_back(std::move(node));
++    }
+     const char* type_str() const;
+diff --git a/ASTree.cpp b/ASTree.cpp
+--- a/ASTree.cpp
++++ b/ASTree.cpp
+@@ -42,2 +42,29 @@ static PycRef<ASTNode> StackPopTop(FastStack& stack)
+ 
++// BUILD_TUPLE may produce either an AST tuple or a marshalled constant tuple.
++static ASTFunction::defarg_t tuple_values(PycRef<ASTNode> node)
++{
++    if (node.type() == ASTNode::NODE_TUPLE)
++        return ASTFunction::defarg_t(node.cast<ASTTuple>()->values().begin(), node.cast<ASTTuple>()->values().end());
++    ASTFunction::defarg_t values;
++    auto object = node.cast<ASTObject>()->object().cast<PycTuple>();
++    for (const auto& value : object->values())
++        values.push_back(new ASTObject(value));
++    return values;
++}
++
++// A named function passed to a decorator/call cannot be printed as a lambda:
++// it may have statements, annotations, or observable __name__ metadata.
++static PycRef<ASTNode> call_argument(PycRef<ASTNode> node, PycRef<ASTBlock> block)
++{
++    if (node.type() == ASTNode::NODE_FUNCTION) {
++        auto code = node.cast<ASTFunction>()->code().cast<ASTObject>()->object().cast<PycCode>();
++        if (!code->name()->isEqual("<lambda>")) {
++            PycRef<ASTNode> name = new ASTName(code->name());
++            block->append(new ASTStore(node, name));
++            return name;
++        }
++    }
++    return node;
++}
++
+ /* compiler generates very, VERY similar byte code for if/else statement block and if-expression
+@@ -97,2 +124,8 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
+     size_t next_exception_entry = 0;
++    struct ShortCircuit {
++        int end;
++        PycRef<ASTNode> left;
++        ASTBinary::BinOp op;
++    };
++    std::vector<ShortCircuit> short_circuits;
+ 
+@@ -103,2 +136,7 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
+     while (!source.atEof()) {
++        while (!short_circuits.empty() && short_circuits.back().end == pos) {
++            auto expr = short_circuits.back();
++            short_circuits.pop_back();
++            stack.push(new ASTBinary(expr.left, StackPopTop(stack), expr.op));
++        }
+ #if defined(BLOCK_DEBUG) || defined(STACK_DEBUG)
+@@ -249,2 +287,8 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
+             {
++                if (mod->verCompare(3, 14) >= 0 && operand == 26) {
++                    auto key = StackPopTop(stack);
++                    auto container = StackPopTop(stack);
++                    stack.push(new ASTSubscr(container, key));
++                    break;
++                }
+                 ASTBinary::BinOp op = ASTBinary::from_binary_op(operand);
+@@ -513,2 +557,25 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
+             {
++                if (mod->verCompare(3, 13) >= 0 && opcode != Pyc::CALL_FUNCTION_A) {
++                    ASTCall::pparam_t args;
++                    ASTCall::kwparam_t kwargs;
++                    for (int i = 0; i < operand; ++i)
++                        args.push_front(StackPopTop(stack));
++                    auto self = StackPopTop(stack);
++                    auto func = StackPopTop(stack);
++                    if (self != nullptr)
++                        args.push_front(self);
++                    if (func.type() == ASTNode::NODE_LOADBUILDCLASS) {
++                        if (args.size() < 2)
++                            throw std::runtime_error("Invalid class construction call");
++                        auto body = args.front(); args.pop_front();
++                        auto name = args.front(); args.pop_front();
++                        ASTTuple::value_t bases(args.begin(), args.end());
++                        stack.push(new ASTClass(new ASTCall(body, {}, {}), new ASTTuple(bases), name));
++                    } else {
++                        for (auto& arg : args)
++                            arg = call_argument(arg, curblock);
++                        stack.push(new ASTCall(func, args, kwargs));
++                    }
++                    break;
++                }
+                 int kwparams = (operand & 0xFF00) >> 8;
+@@ -610,2 +677,48 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
+             break;
++        case Pyc::CALL_KW_A:
++        case Pyc::INSTRUMENTED_CALL_KW_A:
++            {
++                // CPython 3.13+: callable, self-or-NULL, args, keyword names.
++                auto names = StackPopTop(stack).cast<ASTObject>()->object().cast<PycTuple>();
++                if (names->size() > operand)
++                    throw std::runtime_error("CALL_KW has more keyword names than arguments");
++                ASTCall::kwparam_t kwargs;
++                ASTCall::pparam_t args;
++                for (int i = names->size() - 1; i >= 0; --i)
++                    kwargs.push_front(std::make_pair(new ASTObject(names->get(i)), StackPopTop(stack)));
++                for (int i = names->size(); i < operand; ++i)
++                    args.push_front(StackPopTop(stack));
++                auto self = StackPopTop(stack);
++                auto func = StackPopTop(stack);
++                if (self != nullptr)
++                    args.push_front(self);
++                if (func.type() == ASTNode::NODE_LOADBUILDCLASS)
++                    throw std::runtime_error("Class keyword arguments are not reconstructed");
++                for (auto& arg : args)
++                    arg = call_argument(arg, curblock);
++                for (auto& arg : kwargs)
++                    arg.second = call_argument(arg.second, curblock);
++                stack.push(new ASTCall(func, args, kwargs));
++            }
++            break;
++        case Pyc::CALL_FUNCTION_EX:
++        case Pyc::CALL_FUNCTION_EX_A:
++        case Pyc::INSTRUMENTED_CALL_FUNCTION_EX_A:
++            {
++                if (mod->verCompare(3, 13) < 0)
++                    throw std::runtime_error("Legacy CALL_FUNCTION_EX is not reconstructed");
++                // 3.14 always has a kwargs-or-NULL slot; 3.13 uses flag bit 0.
++                PycRef<ASTNode> kwargs;
++                if (mod->verCompare(3, 14) >= 0 || (operand & 1))
++                    kwargs = StackPopTop(stack);
++                auto args = StackPopTop(stack);
++                if (StackPopTop(stack) != nullptr)
++                    throw std::runtime_error("CALL_FUNCTION_EX requires a NULL slot");
++                auto func = StackPopTop(stack);
++                PycRef<ASTCall> call = new ASTCall(func, {}, {});
++                call->setVar(args);
++                call->setKW(kwargs);
++                stack.push(call.cast<ASTNode>());
++            }
++            break;
+         case Pyc::CALL_FUNCTION_VAR_A:
+@@ -1001,2 +1114,4 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
+                     end += pos;
++                    if (mod->verCompare(3, 12) >= 0)
++                        end += sizeof(uint16_t); // FOR_ITER's single CACHE
+                     comprehension = strcmp(code->name()->value(), "<listcomp>") == 0;
+@@ -1134,2 +1249,41 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
+                 PycRef<ASTNode> cond = stack.top();
++                // 3.13 replaced JUMP_IF_*_OR_POP with COPY; TO_BOOL;
++                // POP_JUMP_IF_*; POP_TOP. The saved value (not its bool)
++                // escapes on the taken edge, so reconstruct an expression.
++                if (mod->verCompare(3, 13) >= 0 && cond.type() == ASTNode::NODE_UNARY
++                        && cond.cast<ASTUnary>()->op() == ASTUnary::UN_NOT) {
++                    auto inner = cond.cast<ASTUnary>()->operand().try_cast<ASTUnary>();
++                    if (inner && inner->op() == ASTUnary::UN_NOT && stack.top(2) == inner->operand()) {
++                        PycBuffer probe(code->code()->value() + pos, code->code()->length() - pos);
++                        int op = Pyc::CACHE, arg, probe_pos = pos;
++                        while (!probe.atEof() && (op == Pyc::CACHE || op == Pyc::NOT_TAKEN))
++                            bc_next(probe, mod, op, arg, probe_pos);
++                        if (op == Pyc::POP_TOP) {
++                            const bool on_true = opcode == Pyc::POP_JUMP_IF_TRUE_A
++                                || opcode == Pyc::INSTRUMENTED_POP_JUMP_IF_TRUE_A;
++                            const int end = pos + 2 + operand * 2;
++                            PycRef<ASTNode> left = inner->operand();
++                            // 3.14 folds (a and b) or c so a's false edge
++                            // lands directly on the second POP_TOP. Fold that
++                            // crossing prefix before starting the outer OR
++                            // (and symmetrically for (a or b) and c).
++                            while (!short_circuits.empty() && short_circuits.back().end == probe_pos - 2
++                                    && short_circuits.back().end < end) {
++                                auto prefix = short_circuits.back();
++                                const auto expected = on_true ? ASTBinary::BIN_LOG_AND : ASTBinary::BIN_LOG_OR;
++                                if (prefix.op != expected)
++                                    throw std::runtime_error("Unsupported crossing short-circuit edges");
++                                short_circuits.pop_back();
++                                left = new ASTBinary(prefix.left, left, prefix.op);
++                            }
++                            short_circuits.push_back({end, left,
++                                on_true ? ASTBinary::BIN_LOG_OR : ASTBinary::BIN_LOG_AND});
++                            stack.pop(); // boolean condition
++                            stack.pop(); // saved lhs consumed only on the fallthrough
++                            while (pos < probe_pos)
++                                bc_next(source, mod, opcode, operand, pos);
++                            break;
++                        }
++                    }
++                }
+                 PycRef<ASTCondBlock> ifblk;
+@@ -1175,2 +1329,5 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
+                     offs += pos;
++                    // CPython 3.13+ jump deltas start after its single CACHE.
++                    if (mod->verCompare(3, 13) >= 0)
++                        offs += sizeof(uint16_t);
+                 }
+@@ -1258,2 +1415,3 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
+         case Pyc::JUMP_BACKWARD_NO_INTERRUPT_A:
++        case Pyc::INSTRUMENTED_JUMP_BACKWARD_A:
+             {
+@@ -1565,2 +1723,3 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
+             {
++                const bool method = (operand & 1) != 0;
+                 PycRef<ASTNode> name = stack.top();
+@@ -1570,3 +1729,3 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
+                     if (mod->verCompare(3, 12) >= 0) {
+-                        if (operand & 1) {
++                        if ((operand & 1) && mod->verCompare(3, 13) < 0) {
+                             /* Changed in version 3.12:
+@@ -1580,2 +1739,4 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
+                     stack.push(new ASTBinary(name, new ASTName(code->getName(operand)), ASTBinary::BIN_ATTR));
++                    if (mod->verCompare(3, 13) >= 0 && method)
++                        stack.push(nullptr);
+                 }
+@@ -1610,2 +1771,3 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
+         case Pyc::LOAD_FAST_A:
++        case Pyc::LOAD_FAST_CHECK_A:
+             if (mod->verCompare(1, 3) < 0)
+@@ -1622,3 +1784,3 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
+                 // Loads the global named co_names[namei>>1] onto the stack.
+-                if (operand & 1) {
++                if ((operand & 1) && mod->verCompare(3, 13) < 0) {
+                     /* Changed in version 3.11: 
+@@ -1628,2 +1790,7 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
+                 }
++                if (mod->verCompare(3, 13) >= 0 && (operand & 1)) {
++                    stack.push(new ASTName(code->getName(operand >> 1)));
++                    stack.push(nullptr);
++                    break;
++                }
+                 operand >>= 1;
+@@ -1649,2 +1816,70 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
+             break;
++        case Pyc::MAKE_FUNCTION:
++            {
++                auto fun_code = StackPopTop(stack);
++                stack.push(new ASTFunction(fun_code, {}, {}));
++            }
++            break;
++        case Pyc::DICT_MERGE_A:
++            {
++                // The compiler copies a single **mapping into an empty dict
++                // immediately before CALL_FUNCTION_EX. Keeping **mapping on
++                // the call preserves Python's copy, key validation and errors.
++                // General/multiple merges require duplicate-key checks and
++                // must not be represented by a dict update (last-key-wins).
++                auto mapping = StackPopTop(stack);
++                auto target = stack.top().try_cast<ASTMap>();
++                if (mod->verCompare(3, 13) < 0 || operand != 1 || !target || !target->values().empty())
++                    throw std::runtime_error("General DICT_MERGE is not reconstructed");
++                stack.pop();
++                stack.push(mapping);
++            }
++            break;
++        case Pyc::LOAD_SMALL_INT_A:
++            stack.push(new ASTObject(new PycInt(operand)));
++            break;
++        case Pyc::SET_FUNCTION_ATTRIBUTE_A:
++            {
++                auto fun = StackPopTop(stack).cast<ASTFunction>();
++                auto attr = StackPopTop(stack);
++                switch (operand) {
++                case 1:
++                    fun->setDefaults(tuple_values(attr));
++                    break;
++                case 2:
++                    if (attr.type() == ASTNode::NODE_CONST_MAP) {
++                        auto map = attr.cast<ASTConstMap>();
++                        auto keys = map->keys().cast<ASTObject>()->object().cast<PycTuple>();
++                        for (int i = 0; i < keys->size(); ++i)
++                            fun->setKwDefault(keys->get(i).cast<PycString>()->value(), map->values().at(keys->size() - i - 1));
++                    } else {
++                        auto map = attr.cast<ASTMap>();
++                        for (const auto& entry : map->values())
++                            fun->setKwDefault(entry.first.cast<ASTObject>()->object().cast<PycString>()->value(), entry.second);
++                    }
++                    break;
++                case 4:
++                    {
++                        auto values = tuple_values(attr);
++                        if (values.size() % 2)
++                            throw std::runtime_error("Invalid function annotations tuple");
++                        auto it = values.begin();
++                        while (it != values.end()) {
++                            auto name = (*it++).cast<ASTObject>()->object().cast<PycString>();
++                            fun->setAnnotation(name->value(), *it++);
++                        }
++                    }
++                    break;
++                case 8:
++                    // Lexical closure names are resolved by LOAD/STORE_DEREF.
++                    break;
++                default:
++                    throw std::runtime_error("Unsupported function attribute (lazy annotations are not reconstructed)");
++                }
++                stack.push(fun.cast<ASTNode>());
++            }
++            break;
++        case Pyc::MAKE_CELL_A:
++        case Pyc::COPY_FREE_VARS_A:
++            break;
+         case Pyc::MAKE_CLOSURE_A:
+@@ -1678,2 +1913,42 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
+         case Pyc::NOP:
++        case Pyc::NOT_TAKEN:
++            break;
++        case Pyc::TO_BOOL:
++            {
++                // Bool conversion is observable when its value escapes a branch.
++                // 'not not x' preserves conversion even if the name bool is shadowed.
++                auto value = StackPopTop(stack);
++                stack.push(new ASTUnary(new ASTUnary(value, ASTUnary::UN_NOT), ASTUnary::UN_NOT));
++            }
++            break;
++        case Pyc::STORE_FAST_LOAD_FAST_A:
++            curblock->append(new ASTStore(StackPopTop(stack), new ASTName(code->getLocal(operand >> 4))));
++            stack.push(new ASTName(code->getLocal(operand & 15)));
++            break;
++        case Pyc::STORE_FAST_STORE_FAST_A:
++            {
++                ASTTuple::value_t targets;
++                targets.push_back(new ASTName(code->getLocal(operand >> 4)));
++                targets.push_back(new ASTName(code->getLocal(operand & 15)));
++                if (unpack) {
++                    auto tuple = stack.top().cast<ASTTuple>();
++                    for (const auto& target : targets) tuple->add(target);
++                    unpack -= 2;
++                    if (unpack <= 0) {
++                        auto dest = StackPopTop(stack);
++                        auto value = StackPopTop(stack);
++                        if (curblock->blktype() == ASTBlock::BLK_FOR && !curblock->inited())
++                            curblock.cast<ASTIterBlock>()->setIndex(dest);
++                        else
++                            curblock->append(new ASTStore(value, dest));
++                    }
++                } else {
++                    ASTTuple::value_t values;
++                    values.insert(values.begin(), StackPopTop(stack));
++                    values.insert(values.begin(), StackPopTop(stack));
++                    std::reverse(targets.begin(), targets.end());
++                    // Evaluate both RHS expressions before either assignment.
++                    curblock->append(new ASTStore(new ASTTuple(values), new ASTTuple(targets)));
++                }
++            }
+             break;
+@@ -1681,2 +1956,6 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
+             {
++                // The root has no parent: retaining curblock after popping it
++                // used to append the block to itself and recursively print it.
++                if (blocks.size() <= 1)
++                    break; // The loop was already closed by an earlier branch.
+                 if (curblock->blktype() == ASTBlock::BLK_CONTAINER ||
+@@ -1793,3 +2072,10 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
+         case Pyc::END_FOR:
++        case Pyc::INSTRUMENTED_END_FOR_A:
++        case Pyc::POP_ITER:
+             {
++                // 3.14 FOR_ITER exhaustion skips END_FOR and lands on POP_ITER.
++                // Our linear AST traversal has no synthetic exhausted value to
++                // pop at END_FOR; only POP_ITER consumes the retained iterator.
++                if (mod->verCompare(3, 14) >= 0 && opcode != Pyc::POP_ITER)
++                    break;
+                 stack.pop();
+@@ -1956,3 +2242,11 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
+ 
+-                    bc_next(source, mod, opcode, operand, pos);
++                    // Only skip the compiler's unreachable forward jump.
++                    // Consuming LOAD_CONST/RETURN_CONST loses the fallthrough return.
++                    if (!source.atEof()) {
++                        PycBuffer probe(code->code()->value() + pos, code->code()->length() - pos);
++                        int next_opcode, next_operand, next_pos = pos;
++                        bc_next(probe, mod, next_opcode, next_operand, next_pos);
++                        if (next_opcode == Pyc::JUMP_FORWARD_A)
++                            bc_next(source, mod, opcode, operand, pos);
++                    }
+                 }
+@@ -2174,2 +2468,10 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
+             {
++                if (mod->verCompare(3, 14) >= 0 && stack.top().type() == ASTNode::NODE_LOCALS
++                        && code->getCellVar(mod, operand)->isEqual("__classdict__")) {
++                    // Compiler-generated class namespace cell; class syntax
++                    // recreates it. Deferred annotation functions still fail
++                    // explicitly at SET_FUNCTION_ATTRIBUTE 16.
++                    stack.pop();
++                    break;
++                }
+                 if (unpack) {
+@@ -2209,2 +2511,28 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
+             {
++                if (mod->verCompare(3, 13) >= 0 && !unpack && stack.top().type() != ASTNode::NODE_CHAINSTORE
++                        && !(curblock->blktype() == ASTBlock::BLK_FOR && !curblock->inited())) {
++                    // Consecutive stores consume values which were all evaluated
++                    // first. A sequence of textual assignments breaks swaps and
++                    // may reorder calls; retain their simultaneous RHS snapshot.
++                    std::vector<int> indices(1, operand);
++                    PycBuffer probe(code->code()->value() + pos, code->code()->length() - pos);
++                    int next_pos = pos;
++                    while (!probe.atEof()) {
++                        int op, arg;
++                        bc_next(probe, mod, op, arg, next_pos);
++                        if (op != Pyc::STORE_FAST_A) break;
++                        indices.push_back(arg);
++                    }
++                    if (indices.size() > 1) {
++                        ASTTuple::value_t values, targets;
++                        for (size_t i = 0; i < indices.size(); ++i) {
++                            values.insert(values.begin(), StackPopTop(stack));
++                            targets.insert(targets.begin(), new ASTName(mod->verCompare(1, 3) < 0
++                                ? code->getName(indices[i]) : code->getLocal(indices[i])));
++                            if (i) bc_next(source, mod, opcode, operand, pos);
++                        }
++                        curblock->append(new ASTStore(new ASTTuple(values), new ASTTuple(targets)));
++                        break;
++                    }
++                }
+                 if (unpack) {
+@@ -2315,2 +2643,8 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
+             {
++                if (mod->verCompare(3, 14) >= 0 && code->getName(operand)->isEqual("__classdictcell__")
++                        && stack.top().type() == ASTNode::NODE_NAME
++                        && stack.top().cast<ASTName>()->name()->isEqual("__classdict__")) {
++                    stack.pop(); // compiler-generated class namespace cell
++                    break;
++                }
+                 if (unpack) {
+@@ -2605,2 +2939,13 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
+             {
++                if (mod->verCompare(3, 13) >= 0) {
++                    if (operand < 2)
++                        throw std::runtime_error("Invalid SWAP operand");
++                    ASTTuple::value_t values(operand);
++                    for (int i = operand - 1; i >= 0; --i)
++                        values[i] = StackPopTop(stack);
++                    std::swap(values.front(), values.back());
++                    for (const auto& value : values)
++                        stack.push(value);
++                    break;
++                }
+                 unpack = operand;
+@@ -2706,2 +3051,5 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
+ 
++    if (!short_circuits.empty())
++        throw std::runtime_error("Unresolved short-circuit expression");
++
+     if (stack_hist.size()) {
+@@ -2892,2 +3240,71 @@ static std::unordered_set<ASTNode *> node_seen;
+ 
++// A recursion-path set, not a global visited set: shared expressions are legal.
++template<class T> class ActiveReference {
++public:
++    ActiveReference(std::unordered_set<T*>& active, T* value) : m_active(active), m_value(value) {
++        if (!m_active.insert(value).second)
++            throw std::runtime_error("Circular reference in decompiler tree");
++    }
++    ~ActiveReference() { m_active.erase(m_value); }
++private:
++    std::unordered_set<T*>& m_active;
++    T* m_value;
++};
++
++static void print_annotation(PycRef<ASTFunction> fun, const std::string& name,
++        PycModule* mod, std::ostream& out)
++{
++    auto it = fun->annotations().find(name);
++    if (it != fun->annotations().end()) {
++        out << ": ";
++        print_src(it->second, mod, out);
++    }
++}
++
++static void print_new_function_args(PycRef<ASTFunction> fun, PycRef<PycCode> code,
++        PycModule* mod, std::ostream& out, bool lambda)
++{
++    bool comma = false;
++    auto defaults = fun->defargs().begin();
++    for (int i = 0; i < code->argCount(); ++i) {
++        if (comma) out << ", ";
++        comma = true;
++        std::string name = code->getLocal(i)->value();
++        out << name;
++        if (!lambda) print_annotation(fun, name, mod, out);
++        if (code->argCount() - i <= (int)fun->defargs().size()) {
++            out << " = "; print_src(*defaults++, mod, out);
++        }
++        if (i + 1 == code->posOnlyArgCount()) out << ", /";
++    }
++    int vararg = code->argCount() + code->kwOnlyArgCount();
++    if (code->flags() & PycCode::CO_VARARGS) {
++        if (comma) out << ", ";
++        comma = true;
++        std::string name = code->getLocal(vararg++)->value();
++        out << "*" << name;
++        if (!lambda) print_annotation(fun, name, mod, out);
++    } else if (code->kwOnlyArgCount()) {
++        if (comma) out << ", ";
++        comma = true;
++        out << "*";
++    }
++    for (int i = 0; i < code->kwOnlyArgCount(); ++i) {
++        out << ", ";
++        std::string name = code->getLocal(code->argCount() + i)->value();
++        out << name;
++        if (!lambda) print_annotation(fun, name, mod, out);
++        auto def = fun->kwdefaults().find(name);
++        if (def != fun->kwdefaults().end()) {
++            out << " = "; print_src(def->second, mod, out);
++        }
++    }
++    if (code->flags() & PycCode::CO_VARKEYWORDS) {
++        if (comma) out << ", ";
++        std::string name = code->getLocal(vararg)->value();
++        out << "**" << name;
++        if (!lambda) print_annotation(fun, name, mod, out);
++    }
++}
++
+ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
+@@ -2900,7 +3317,3 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
+ 
+-    if (node_seen.find((ASTNode *)node) != node_seen.end()) {
+-        fputs("WARNING: Circular reference detected\n", stderr);
+-        return;
+-    }
+-    node_seen.insert((ASTNode *)node);
++    ActiveReference<ASTNode> active(node_seen, (ASTNode*)node);
+ 
+@@ -3306,2 +3719,5 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
+             int narg = 0;
++            if (mod->verCompare(3, 13) >= 0) {
++                print_new_function_args(node.cast<ASTFunction>(), code_src, mod, pyc_output, true);
++            } else {
+             for (int i=0; i<code_src->argCount(); i++) {
+@@ -3327,2 +3743,3 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
+             }
++            }
+             pyc_output << ": ";
+@@ -3365,2 +3782,5 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
+                 int narg = 0;
++                if (mod->verCompare(3, 13) >= 0) {
++                    print_new_function_args(src.cast<ASTFunction>(), code_src, mod, pyc_output, isLambda);
++                } else {
+                 for (int i = 0; i < code_src->argCount(); ++i) {
+@@ -3396,2 +3816,3 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
+                 }
++                }
+ 
+@@ -3400,3 +3821,9 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
+                 } else {
+-                    pyc_output << "):\n";
++                    pyc_output << ")";
++                    auto annotation = src.cast<ASTFunction>()->annotations().find("return");
++                    if (annotation != src.cast<ASTFunction>()->annotations().end()) {
++                        pyc_output << " -> ";
++                        print_src(annotation->second, mod, pyc_output);
++                    }
++                    pyc_output << ":\n";
+                     printDocstringAndGlobals = true;
+@@ -3561,3 +3988,2 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
+         cleanBuild = false;
+-        node_seen.erase((ASTNode *)node);
+         return;
+@@ -3566,3 +3992,2 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
+     cleanBuild = true;
+-    node_seen.erase((ASTNode *)node);
+ }
+@@ -3587,7 +4012,3 @@ void decompyle(PycRef<PycCode> code, PycModule* mod, std::ostream& pyc_output)
+ {
+-    if (code_seen.find((PycCode *)code) != code_seen.end()) {
+-        fputs("WARNING: Circular reference detected\n", stderr);
+-        return;
+-    }
+-    code_seen.insert((PycCode *)code);
++    ActiveReference<PycCode> active(code_seen, (PycCode*)code);
+ 
+@@ -3601,3 +4022,3 @@ void decompyle(PycRef<PycCode> code, PycModule* mod, std::ostream& pyc_output)
+         // if the cleaned up code is empty
+-        if (clean->nodes().front().type() == ASTNode::NODE_STORE) {
++        if (!clean->nodes().empty() && clean->nodes().front().type() == ASTNode::NODE_STORE) {
+             PycRef<ASTStore> store = clean->nodes().front().cast<ASTStore>();
+@@ -3615,3 +4036,3 @@ void decompyle(PycRef<PycCode> code, PycModule* mod, std::ostream& pyc_output)
+         }
+-        if (clean->nodes().front().type() == ASTNode::NODE_STORE) {
++        if (!clean->nodes().empty() && clean->nodes().front().type() == ASTNode::NODE_STORE) {
+             PycRef<ASTStore> store = clean->nodes().front().cast<ASTStore>();
+@@ -3631,3 +4052,3 @@ void decompyle(PycRef<PycCode> code, PycModule* mod, std::ostream& pyc_output)
+         // Class and module docstrings may only appear at the beginning of their source
+-        if (printClassDocstring && clean->nodes().front().type() == ASTNode::NODE_STORE) {
++        if (printClassDocstring && !clean->nodes().empty() && clean->nodes().front().type() == ASTNode::NODE_STORE) {
+             PycRef<ASTStore> store = clean->nodes().front().cast<ASTStore>();
+@@ -3641,3 +4062,3 @@ void decompyle(PycRef<PycCode> code, PycModule* mod, std::ostream& pyc_output)
+         }
+-        if (clean->nodes().back().type() == ASTNode::NODE_RETURN) {
++        if (!clean->nodes().empty() && clean->nodes().back().type() == ASTNode::NODE_RETURN) {
+             PycRef<ASTReturn> ret = clean->nodes().back().cast<ASTReturn>();
+@@ -3687,3 +4108,2 @@ void decompyle(PycRef<PycCode> code, PycModule* mod, std::ostream& pyc_output)
+ 
+-    code_seen.erase((PycCode *)code);
+ }
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -64,2 +64,3 @@ add_library(pycxx STATIC
+     bytes/python_3_13.cpp
++    bytes/python_3_14.cpp
+ )
+diff --git a/bytecode.cpp b/bytecode.cpp
+--- a/bytecode.cpp
++++ b/bytecode.cpp
+@@ -41,2 +41,3 @@ DECLARE_PYTHON(3, 12)
+ DECLARE_PYTHON(3, 13)
++DECLARE_PYTHON(3, 14)
+ 
+@@ -111,2 +112,3 @@ int Pyc::ByteToOpcode(int maj, int min, int opcode)
+         case 13: return python_3_13_map(opcode);
++        case 14: return python_3_14_map(opcode);
+         }
+diff --git a/bytecode_ops.inl b/bytecode_ops.inl
+--- a/bytecode_ops.inl
++++ b/bytecode_ops.inl
+@@ -125,2 +125,6 @@ OPCODE(MAKE_FUNCTION)                   // Python 3.13 ->
+ OPCODE(TO_BOOL)                         // Python 3.13 ->
++OPCODE(BUILD_TEMPLATE)                  // Python 3.14 ->
++OPCODE(CALL_FUNCTION_EX)                // Python 3.14 ->
++OPCODE(NOT_TAKEN)                       // Python 3.14 ->
++OPCODE(POP_ITER)                        // Python 3.14 ->
+ 
+@@ -265,2 +269,7 @@ OPCODE_A(LOAD_FROM_DICT_OR_DEREF)       // Python 3.12 ->               localspl
+ OPCODE_A(CALL_KW)                       // Python 3.13 ->               A=#args
++OPCODE_A(BUILD_INTERPOLATION)            // Python 3.14 ->
++OPCODE_A(END_ASYNC_FOR)                  // Python 3.14 ->
++OPCODE_A(LOAD_COMMON_CONSTANT)           // Python 3.14 ->
++OPCODE_A(LOAD_SMALL_INT)                 // Python 3.14 ->               A=integer
++OPCODE_A(LOAD_SPECIAL)                   // Python 3.14 ->
+ OPCODE_A(CONVERT_VALUE)                 // Python 3.13 ->               A=conversion_type
+diff --git a/pyc_module.cpp b/pyc_module.cpp
+--- a/pyc_module.cpp
++++ b/pyc_module.cpp
+@@ -184,2 +184,8 @@ void PycModule::setVersion(unsigned int magic)
+ 
++    case MAGIC_3_14:
++        m_maj = 3;
++        m_min = 14;
++        m_unicode = true;
++        break;
++
+     /* Bad Magic detected */
+@@ -199,3 +205,3 @@ bool PycModule::isSupportedVersion(int major, int minor)
+     case 3:
+-        return (minor >= 0 && minor <= 12);
++        return (minor >= 0 && minor <= 14);
+     default:
+diff --git a/pyc_module.h b/pyc_module.h
+--- a/pyc_module.h
++++ b/pyc_module.h
+@@ -38,2 +38,3 @@ enum PycMagic {
+     MAGIC_3_13 = 0x0A0D0DF3,
++    MAGIC_3_14 = 0x0A0D0E2B,
+ 
+diff --git a/bytes/python_3_14.cpp b/bytes/python_3_14.cpp
+new file mode 100644
+--- /dev/null
++++ b/bytes/python_3_14.cpp
+@@ -0,0 +1,152 @@
++#include "bytecode_map.h"
++
++// CPython v3.14.0 Lib/_opcode_metadata.py; stable magic 3627.
++// Unknown/new semantics stay explicitly unsupported, never reuse the 3.13 table.
++BEGIN_MAP(3, 14)
++    MAP_OP(0, CACHE)
++    MAP_OP(1, BINARY_SLICE)
++    MAP_OP(2, BUILD_TEMPLATE)
++    MAP_OP(4, CALL_FUNCTION_EX)
++    MAP_OP(5, CHECK_EG_MATCH)
++    MAP_OP(6, CHECK_EXC_MATCH)
++    MAP_OP(7, CLEANUP_THROW)
++    MAP_OP(8, DELETE_SUBSCR)
++    MAP_OP(9, END_FOR)
++    MAP_OP(10, END_SEND)
++    MAP_OP(11, EXIT_INIT_CHECK)
++    MAP_OP(12, FORMAT_SIMPLE)
++    MAP_OP(13, FORMAT_WITH_SPEC)
++    MAP_OP(14, GET_AITER)
++    MAP_OP(15, GET_ANEXT)
++    MAP_OP(16, GET_ITER)
++    MAP_OP(17, RESERVED)
++    MAP_OP(18, GET_LEN)
++    MAP_OP(19, GET_YIELD_FROM_ITER)
++    MAP_OP(20, INTERPRETER_EXIT)
++    MAP_OP(21, LOAD_BUILD_CLASS)
++    MAP_OP(22, LOAD_LOCALS)
++    MAP_OP(23, MAKE_FUNCTION)
++    MAP_OP(24, MATCH_KEYS)
++    MAP_OP(25, MATCH_MAPPING)
++    MAP_OP(26, MATCH_SEQUENCE)
++    MAP_OP(27, NOP)
++    MAP_OP(28, NOT_TAKEN)
++    MAP_OP(29, POP_EXCEPT)
++    MAP_OP(30, POP_ITER)
++    MAP_OP(31, POP_TOP)
++    MAP_OP(32, PUSH_EXC_INFO)
++    MAP_OP(33, PUSH_NULL)
++    MAP_OP(34, RETURN_GENERATOR)
++    MAP_OP(35, RETURN_VALUE)
++    MAP_OP(36, SETUP_ANNOTATIONS)
++    MAP_OP(37, STORE_SLICE)
++    MAP_OP(38, STORE_SUBSCR)
++    MAP_OP(39, TO_BOOL)
++    MAP_OP(40, UNARY_INVERT)
++    MAP_OP(41, UNARY_NEGATIVE)
++    MAP_OP(42, UNARY_NOT)
++    MAP_OP(43, WITH_EXCEPT_START)
++    MAP_OP(44, BINARY_OP_A)
++    MAP_OP(45, BUILD_INTERPOLATION_A)
++    MAP_OP(46, BUILD_LIST_A)
++    MAP_OP(47, BUILD_MAP_A)
++    MAP_OP(48, BUILD_SET_A)
++    MAP_OP(49, BUILD_SLICE_A)
++    MAP_OP(50, BUILD_STRING_A)
++    MAP_OP(51, BUILD_TUPLE_A)
++    MAP_OP(52, CALL_A)
++    MAP_OP(53, CALL_INTRINSIC_1_A)
++    MAP_OP(54, CALL_INTRINSIC_2_A)
++    MAP_OP(55, CALL_KW_A)
++    MAP_OP(56, COMPARE_OP_A)
++    MAP_OP(57, CONTAINS_OP_A)
++    MAP_OP(58, CONVERT_VALUE_A)
++    MAP_OP(59, COPY_A)
++    MAP_OP(60, COPY_FREE_VARS_A)
++    MAP_OP(61, DELETE_ATTR_A)
++    MAP_OP(62, DELETE_DEREF_A)
++    MAP_OP(63, DELETE_FAST_A)
++    MAP_OP(64, DELETE_GLOBAL_A)
++    MAP_OP(65, DELETE_NAME_A)
++    MAP_OP(66, DICT_MERGE_A)
++    MAP_OP(67, DICT_UPDATE_A)
++    MAP_OP(68, END_ASYNC_FOR_A)
++    MAP_OP(69, EXTENDED_ARG_A)
++    MAP_OP(70, FOR_ITER_A)
++    MAP_OP(71, GET_AWAITABLE_A)
++    MAP_OP(72, IMPORT_FROM_A)
++    MAP_OP(73, IMPORT_NAME_A)
++    MAP_OP(74, IS_OP_A)
++    MAP_OP(75, JUMP_BACKWARD_A)
++    MAP_OP(76, JUMP_BACKWARD_NO_INTERRUPT_A)
++    MAP_OP(77, JUMP_FORWARD_A)
++    MAP_OP(78, LIST_APPEND_A)
++    MAP_OP(79, LIST_EXTEND_A)
++    MAP_OP(80, LOAD_ATTR_A)
++    MAP_OP(81, LOAD_COMMON_CONSTANT_A)
++    MAP_OP(82, LOAD_CONST_A)
++    MAP_OP(83, LOAD_DEREF_A)
++    MAP_OP(84, LOAD_FAST_A)
++    MAP_OP(85, LOAD_FAST_AND_CLEAR_A)
++    MAP_OP(86, LOAD_FAST_A) // borrowed reference: same source expression
++    MAP_OP(87, LOAD_FAST_LOAD_FAST_A)
++    MAP_OP(88, LOAD_FAST_CHECK_A)
++    MAP_OP(89, LOAD_FAST_LOAD_FAST_A)
++    MAP_OP(90, LOAD_FROM_DICT_OR_DEREF_A)
++    MAP_OP(91, LOAD_FROM_DICT_OR_GLOBALS_A)
++    MAP_OP(92, LOAD_GLOBAL_A)
++    MAP_OP(93, LOAD_NAME_A)
++    MAP_OP(94, LOAD_SMALL_INT_A)
++    MAP_OP(95, LOAD_SPECIAL_A)
++    MAP_OP(96, LOAD_SUPER_ATTR_A)
++    MAP_OP(97, MAKE_CELL_A)
++    MAP_OP(98, MAP_ADD_A)
++    MAP_OP(99, MATCH_CLASS_A)
++    MAP_OP(100, POP_JUMP_IF_FALSE_A)
++    MAP_OP(101, POP_JUMP_IF_NONE_A)
++    MAP_OP(102, POP_JUMP_IF_NOT_NONE_A)
++    MAP_OP(103, POP_JUMP_IF_TRUE_A)
++    MAP_OP(104, RAISE_VARARGS_A)
++    MAP_OP(105, RERAISE_A)
++    MAP_OP(106, SEND_A)
++    MAP_OP(107, SET_ADD_A)
++    MAP_OP(108, SET_FUNCTION_ATTRIBUTE_A)
++    MAP_OP(109, SET_UPDATE_A)
++    MAP_OP(110, STORE_ATTR_A)
++    MAP_OP(111, STORE_DEREF_A)
++    MAP_OP(112, STORE_FAST_A)
++    MAP_OP(113, STORE_FAST_LOAD_FAST_A)
++    MAP_OP(114, STORE_FAST_STORE_FAST_A)
++    MAP_OP(115, STORE_GLOBAL_A)
++    MAP_OP(116, STORE_NAME_A)
++    MAP_OP(117, SWAP_A)
++    MAP_OP(118, UNPACK_EX_A)
++    MAP_OP(119, UNPACK_SEQUENCE_A)
++    MAP_OP(120, YIELD_VALUE_A)
++    MAP_OP(128, RESUME_A)
++    // Instrumented forms have the same language-level stack effects. The
++    // LINE/INSTRUCTION wrappers need runtime monitoring metadata and remain
++    // unsupported rather than being silently treated as NOPs.
++    MAP_OP(234, END_FOR)
++    MAP_OP(235, POP_ITER)
++    MAP_OP(236, INSTRUMENTED_END_SEND_A)
++    MAP_OP(237, INSTRUMENTED_FOR_ITER_A)
++    MAP_OP(238, INSTRUMENTED_INSTRUCTION_A)
++    MAP_OP(239, INSTRUMENTED_JUMP_FORWARD_A)
++    MAP_OP(240, NOT_TAKEN)
++    MAP_OP(241, INSTRUMENTED_POP_JUMP_IF_TRUE_A)
++    MAP_OP(242, INSTRUMENTED_POP_JUMP_IF_FALSE_A)
++    MAP_OP(243, INSTRUMENTED_POP_JUMP_IF_NONE_A)
++    MAP_OP(244, INSTRUMENTED_POP_JUMP_IF_NOT_NONE_A)
++    MAP_OP(245, INSTRUMENTED_RESUME_A)
++    MAP_OP(246, INSTRUMENTED_RETURN_VALUE_A)
++    MAP_OP(247, INSTRUMENTED_YIELD_VALUE_A)
++    MAP_OP(248, END_ASYNC_FOR_A)
++    MAP_OP(249, INSTRUMENTED_LOAD_SUPER_ATTR_A)
++    MAP_OP(250, INSTRUMENTED_CALL_A)
++    MAP_OP(251, INSTRUMENTED_CALL_KW_A)
++    MAP_OP(252, CALL_FUNCTION_EX)
++    MAP_OP(253, INSTRUMENTED_JUMP_BACKWARD_A)
++    MAP_OP(254, INSTRUMENTED_LINE_A)
++    MAP_OP(255, ENTER_EXECUTOR_A)
++END_MAP()
+diff --git a/tests/modern_roundtrip.py b/tests/modern_roundtrip.py
+new file mode 100644
+--- /dev/null
++++ b/tests/modern_roundtrip.py
+@@ -0,0 +1,209 @@
++#!/usr/bin/env python3
++"""Compile authored fixtures and compare the recovered programs' observable values.
++
++Run with the bytecode-producing interpreter (CPython 3.13 or 3.14):
++    python tests/modern_roundtrip.py --exe /path/to/pycdc
++Only these controlled fixtures are executed. Output is retained in --workdir.
++This supplements run_tests.py's historical token comparison, without requiring
++checked-in, platform-specific pyc files or claiming general version support.
++"""
++import argparse
++import ast
++import os
++from pathlib import Path
++import signal
++import subprocess
++import sys
++import tempfile
++import threading
++import time
++
++
++CASES = {
++    "functions": """
++def combine(a=3, /, *args, first=5, required, last=7, **kwargs):
++    return (a, args, first, required, last, kwargs)
++f = lambda a=2, /, *, required=4: a * 10 + required
++result = (combine(1, 2, 3, last=6, required=8, x=9), f(required=5),
++          combine.__defaults__, combine.__kwdefaults__)
++""",
++    "keyword_order": """
++events = []
++def mark(value):
++    events.append(value)
++    return value
++def combine(a, *, first, last):
++    return a * 100 + first * 10 + last
++result = (combine(mark(1), last=mark(2), first=mark(3)), events,
++          'abcabc'.replace('a', 'x', 1))
++""",
++    "closure": """
++def outer(x):
++    def inner(a=2, *, scale=3):
++        return (x + a) * scale
++    return inner
++f = outer(10)
++result = (f(), f(5, scale=4))
++""",
++    "decorator": """
++def decorate(f):
++    f.tag = f.__name__
++    return f
++@decorate
++def named(a=2):
++    x = a + 3
++    return x * 2
++result = (named(), named.tag)
++""",
++    "truth": """
++class Flag:
++    def __init__(self, value):
++        self.value = value
++        self.count = 0
++    def __bool__(self):
++        self.count += 1
++        return self.value
++def convert(value):
++    return not not value
++bool = 99
++empty = Flag(False)
++full = Flag(True)
++result = (convert(empty), convert(full), empty.count, full.count)
++""",
++    "short_circuit": """
++def both(a, b):
++    return a and b
++def either(a, b):
++    return a or b
++def mixed(a, b, c):
++    return (a and b) or c
++result = (both([], [1]), both([1], [2]), either([], [3]), either([4], [5]),
++          mixed([], [1], [2]), mixed([1], [], [3]), mixed([1], [2], [3]))
++""",
++    "swap_and_subscript": """
++def calc(a, b):
++    x = a + 1
++    y = b + 2
++    return x * 10 + y
++def swap(a, b):
++    a, b = b, a
++    return a * 10 + b
++def get(values):
++    return values[0] + values[1]
++result = (calc(3, 5), swap(1, 2), get([10, 20]))
++""",
++    "star_call": """
++def combine(a, b=3):
++    return a * 10 + b
++args = (2, 4)
++kwargs = {'b': 6}
++result = (combine(*args), combine(*(5,), **kwargs))
++""",
++    "loop_and_return": """
++def choose(value):
++    if value:
++        return 11
++    return 22
++def parse(items):
++    result = []
++    for item in items:
++        if item:
++            result.append(item + 1)
++        else:
++            result.append(9)
++    return result
++result = (choose([]), choose([1]), parse([0, 1, 2]))
++""",
++}
++
++
++def run(command):
++    proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
++                            start_new_session=os.name != "nt")
++
++    def kill_tree():
++        if os.name == "nt":
++            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
++                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++        else:
++            try:
++                os.killpg(proc.pid, signal.SIGKILL)
++            except ProcessLookupError:
++                pass
++        if proc.poll() is None:
++            proc.kill()
++
++    output = [bytearray(), bytearray()]
++    exceeded = threading.Event()
++
++    def read(pipe, dest):
++        while chunk := pipe.read(65536):
++            if len(dest) + len(chunk) > 2 * 1024 * 1024:
++                exceeded.set()
++                kill_tree()
++                break
++            dest.extend(chunk)
++        pipe.close()
++
++    threads = [threading.Thread(target=read, args=(pipe, dest), daemon=True)
++               for pipe, dest in zip((proc.stdout, proc.stderr), output)]
++    for thread in threads:
++        thread.start()
++    started = time.monotonic()
++    while proc.poll() is None or any(thread.is_alive() for thread in threads):
++        if exceeded.is_set() or time.monotonic() - started > 10:
++            kill_tree()
++            for thread in threads:
++                thread.join(3)
++            proc.wait(timeout=3)
++            raise RuntimeError("output budget exceeded" if exceeded.is_set() else "timeout; process tree killed")
++        time.sleep(0.01)
++    out, err = map(bytes, output)
++    if proc.returncode or err:
++        raise RuntimeError("rc=%d: %s" % (proc.returncode, err.decode(errors="replace")[:300]))
++    return out
++
++
++def main():
++    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--exe", required=True, type=Path)
++    parser.add_argument("--workdir", required=True, type=Path,
++                        help="existing parent for retained test evidence")
++    args = parser.parse_args()
++    if sys.version_info[:2] not in ((3, 13), (3, 14)):
++        parser.error("use CPython 3.13 or 3.14 to generate real bytecode")
++    if not args.workdir.is_dir() or not args.exe.is_file():
++        parser.error("binary and evidence parent must exist")
++    work = Path(tempfile.mkdtemp(prefix="pycdc-roundtrip-", dir=args.workdir))
++    probe = "import sys; ns={}; exec(compile(open(sys.argv[1]).read(), sys.argv[1], 'exec'), ns); print(repr(ns['result']))"
++    failed = 0
++    cases = dict(CASES)
++    if sys.version_info[:2] == (3, 13):
++        # 3.14 deferred annotations (function attribute 16) are deliberately
++        # rejected by the candidate and are outside this passing matrix.
++        cases["annotations"] = "def f(a: int = 3) -> int:\n    return a + 1\nresult = (f(), f.__annotations__)\n"
++    for name, source in cases.items():
++        try:
++            src = work / (name + ".py")
++            pyc = src.with_suffix(".pyc")
++            recovered = work / (name + "-recovered.py")
++            src.write_text(source, encoding="utf-8")
++            run([sys.executable, "-c", "import py_compile,sys; py_compile.compile(sys.argv[1],cfile=sys.argv[2],doraise=True)",
++                 str(src), str(pyc)])
++            out = run([str(args.exe.resolve()), str(pyc)])
++            text = out.decode("utf-8")
++            assert ast.parse(text).body and "Decompyle incomplete" not in text
++            recovered.write_text(text, encoding="utf-8")
++            assert run([sys.executable, "-c", probe, str(src)]) == run([sys.executable, "-c", probe, str(recovered)])
++            print("PASS", name)
++        except (OSError, RuntimeError, SyntaxError, AssertionError) as exc:
++            failed += 1
++            print("FAIL", name, exc)
++    print("EVIDENCE", work)
++    print("TOTAL", len(cases) - failed, "PASS", failed, "FAIL")
++    return bool(failed)
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())

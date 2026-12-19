@@ -12,6 +12,29 @@ def parse_version(version: str | None) -> tuple[int, int] | None:
         return None
 
 
+def validate_source(pyc_path, out_path):
+    import ast
+    import os
+    import sys
+    from .. import config
+    from ..analyzer import pyc_version_from_file
+    if os.path.getsize(out_path) > config.TOOL_OUTPUT_LIMIT:
+        return {"ok": False, "note": "source_output_limit"}
+    with open(out_path, encoding="utf-8", errors="replace") as stream:
+        source = stream.read()
+    if not source.strip() or not any(line.strip() and not line.lstrip().startswith("#") for line in source.splitlines()):
+        return {"ok": False, "note": "empty_output"}
+    version = parse_version(pyc_version_from_file(pyc_path))
+    quality = "unverified"
+    if version and (3, 7) <= version <= sys.version_info[:2]:
+        try:
+            ast.parse(source, feature_version=version)
+        except SyntaxError:
+            return {"ok": False, "note": "invalid_source"}
+        quality = "syntax_checked"
+    return {"ok": True, "note": None, "quality": quality}
+
+
 class BaseDecompiler:
     id = ""
     label_key = ""
@@ -37,3 +60,13 @@ class BaseDecompiler:
             tail = "\n".join(err.strip().splitlines()[-3:]) or out.strip()[-300:]
             return {"ok": False, "note": f"exit_{rc}", "rc": rc, "out": out, "err": tail}
         return {"ok": True, "rc": rc, "out": out, "err": err}
+
+    def _run_to_source(self, job, cli, pyc_path, out_path):
+        """Keep CLI parser diagnostics on stdout, separate from the source file."""
+        # These CLIs require an existing --output path (Click Path exists=True).
+        with open(out_path, "w", encoding="utf-8"):
+            pass
+        res = self._run_capture(job, [cli, "--output", out_path, pyc_path])
+        if not res["ok"]:
+            return res
+        return validate_source(pyc_path, out_path)

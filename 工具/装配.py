@@ -14,6 +14,7 @@ import os
 import shutil
 import subprocess
 import sys
+import 上游补丁 as patches
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 THIRD = os.path.join(ROOT, "third_party")
@@ -37,12 +38,17 @@ def sh(cmd, cwd=None, env=None, check=True):
     return r
 
 
-def git_clone(url: str, dest: str):
+def git_clone(url: str, dest: str, revision=None):
     if os.path.isdir(os.path.join(dest, ".git")):
         log(f"已存在，跳过克隆：{dest}")
         return
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     sh(["git", *GIT_PROXY, "clone", "--depth", "1", url, dest])
+    if revision:
+        head = subprocess.check_output(["git", "-C", dest, "rev-parse", "HEAD"], text=True).strip()
+        if head != revision:
+            sh(["git", *GIT_PROXY, "-C", dest, "fetch", "--depth", "1", "origin", revision])
+            sh(["git", "-C", dest, "checkout", "--detach", revision])
 
 
 # ───────────────────────── pycdc ─────────────────────────
@@ -79,7 +85,9 @@ def short_path(path: str) -> str:
 
 def build_pycdc():
     src = os.path.join(SRC_DIR, "pycdc")
-    git_clone("https://github.com/zrax/pycdc.git", src)
+    metadata = patches.manifest("pycdc")
+    git_clone(metadata["repository"], src, metadata["base"])
+    patches.apply_patches("pycdc", src)
 
     lic = os.path.join(src, "LICENSE")
     if os.path.isfile(lic):
@@ -136,35 +144,85 @@ def build_pycdc():
     if os.path.isfile(pycdas):
         shutil.copy2(pycdas, os.path.join(BIN_DIR, os.path.basename(pycdas)))
     log(f"pycdc 就位：{BIN_DIR}")
+    patches.export_source("pycdc", src)
+    artifacts = [os.path.join(BIN_DIR, os.path.basename(exe))]
+    if os.path.isfile(pycdas):
+        artifacts.append(os.path.join(BIN_DIR, os.path.basename(pycdas)))
+    patches.record_install("pycdc", src, artifacts)
 
 
 # ───────────────────────── pylingual ─────────────────────────
-def install_pylingual():
+def install_pylingual(versions="3.8,3.11"):
     if not os.path.isfile(VENV_PY):
         raise SystemExit("先跑 点我启动.py 生成 .venv 再装 pylingual")
-    # 不落源码进仓库：直接 pip 装 git 包（装进 venv site-packages）
-    sh([VENV_PY, "-m", "pip", "install",
-        "--disable-pip-version-check",
-        "git+https://github.com/syssec-utd/pylingual.git"])
-    log("pylingual 代码已装进 .venv")
-    log("模型说明：pylingual 首次推理会从 HuggingFace 下载模型（体积大，GB 级）。")
-    log("  国内网络可先设镜像：set HF_ENDPOINT=https://hf-mirror.com")
-    log("  装完在页面「手动模式」即可选 pylingual；智能链 3.9+ 会自动优先它。")
+    # Upstream needs Python >=3.12 and newer xdis than uncompyle6 accepts.
+    # Keep it isolated from the main app's interpreter and dependencies.
+    uv = shutil.which("uv")
+    if not uv:
+        sh([VENV_PY, "-m", "pip", "install", "uv"])
+        uv = os.path.join(os.path.dirname(VENV_PY), "uv.exe" if os.name == "nt" else "uv")
+    src = os.path.join(SRC_DIR, "pylingual")
+    metadata = patches.manifest("pylingual")
+    git_clone(metadata["repository"], src, metadata["base"])
+    patches.apply_patches("pylingual", src)
+    env_dir = os.path.join(THIRD, "pylingual-venv")
+    py = os.path.join(env_dir, "Scripts" if os.name == "nt" else "bin",
+                      "python.exe" if os.name == "nt" else "python")
+    if not os.path.isfile(py):
+        sh([uv, "venv", "--python", "3.12", env_dir])
+    probe = subprocess.run([py, "-c", "import importlib.util; print(importlib.util.find_spec('pylingual') is not None)"], capture_output=True, text=True)
+    if probe.returncode == 0 and probe.stdout.strip() == "True":
+        sh([uv, "pip", "install", "--python", py, "--no-deps", "--reinstall-package", "pylingual", src])
+    else:
+        sh([uv, "pip", "install", "--python", py, src])
+    patches.export_source("pylingual", src)
+    patches.record_install("pylingual", src)
+    sh([uv, "python", "install", *versions.split(",")])
+    sh([py, os.path.join(ROOT, "工具", "pylingual_models.py"), "--versions", versions])
+    log(f"pylingual 独立环境与 {versions} 模型就位，日常推理强制离线。")
+
+
+def install_pyinstxtractor():
+    engine = "pyinstxtractor-ng"
+    metadata = patches.manifest(engine)
+    src = os.path.join(SRC_DIR, engine)
+    git_clone(metadata["repository"], src, metadata["base"])
+    patches.apply_patches(engine, src)
+    folder = os.path.join(THIRD, "pyinstxtractor-venv")
+    py = os.path.join(folder, "Scripts" if os.name == "nt" else "bin", "python.exe" if os.name == "nt" else "python")
+    if not os.path.isfile(py):
+        sh([VENV_PY, "-m", "venv", folder])
+    sh([py, "-m", "pip", "install", "--disable-pip-version-check", "--force-reinstall", src])
+    wheels = os.path.join(THIRD, "wheels", "pyinstxtractor")
+    if os.path.isdir(wheels):
+        from send2trash import send2trash
+        send2trash(wheels)
+    os.makedirs(wheels)
+    sh([py, "-m", "pip", "wheel", "--disable-pip-version-check", "--no-deps", "--wheel-dir", wheels, src])
+    sh([py, "-m", "pip", "download", "--disable-pip-version-check", "--dest", wheels,
+        "xdis==6.3.0", "pycryptodome==3.17"])
+    patches.export_source(engine, src)
+    patches.record_install(engine, src, [os.path.join(wheels, name) for name in os.listdir(wheels)])
+    log("pyinstxtractor-ng patched 2026.7.3：独立 xdis 6.3.0 环境与离线 wheels 就绪")
 
 
 def main():
     parser = argparse.ArgumentParser(description="PyKC 工具链装配")
     parser.add_argument("--pycdc", action="store_true")
     parser.add_argument("--pylingual", action="store_true")
+    parser.add_argument("--pyinstxtractor", action="store_true")
     parser.add_argument("--all", action="store_true")
+    parser.add_argument("--models", default="3.8,3.11", help="pylingual 模型版本，逗号分隔")
     args = parser.parse_args()
-    if not (args.pycdc or args.pylingual or args.all):
+    if not (args.pycdc or args.pylingual or args.pyinstxtractor or args.all):
         parser.print_help()
         return
     if args.all or args.pycdc:
         build_pycdc()
+    if args.all or args.pyinstxtractor:
+        install_pyinstxtractor()
     if args.all or args.pylingual:
-        install_pylingual()
+        install_pylingual(args.models)
     log("完成。")
 
 

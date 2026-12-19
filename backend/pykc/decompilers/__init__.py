@@ -36,7 +36,9 @@ def auto_chain(version: str | None) -> list[str]:
         chain = ["decompyle3", "uncompyle6", "pylingual", "pycdc", "disasm"]
     else:
         chain = ["pylingual", "pycdc", "disasm"]
-    installed = [c for c in chain if DECOMPILERS[c]().available()]
+    from ..tools import pylingual_available
+    installed = [c for c in chain if DECOMPILERS[c]().available()
+                 and (c != "pylingual" or pylingual_available(version))]
     if not installed:
         installed = ["disasm"]
     return installed

@@ -8,6 +8,7 @@ pyc 魔数优先查 xdis 的全量表（随依赖安装），内建表兜底常�
 """
 import io
 import os
+import re
 import struct
 import sys
 import zipfile
@@ -20,22 +21,21 @@ _BUILTIN_MAGIC = {
     62061: "2.4", 62131: "2.5", 62151: "2.6", 62211: "2.7",
     3000: "3.0", 3010: "3.1", 3020: "3.2", 3030: "3.3", 3310: "3.4",
     3320: "3.5", 3379: "3.6", 3394: "3.7", 3413: "3.8", 3425: "3.9",
-    3439: "3.10", 3495: "3.11", 3531: "3.12", 3571: "3.13",
+    3439: "3.10", 3495: "3.11", 3531: "3.12", 3571: "3.13", 3627: "3.14",
 }
 
 
 def _magic_versions() -> dict:
+    table = dict(_BUILTIN_MAGIC)
     try:
-        from xdis.magics import magics  # bytes 魔数 -> 版本串，覆盖 1.0-3.14+
-        table = {}
-        for mbytes, ver in magics.items():
-            if isinstance(mbytes, (bytes, bytearray)) and len(mbytes) >= 2:
-                table[int.from_bytes(mbytes[:2], "little")] = ver
-        if table:
-            return table
+        from xdis.magics import magics  # version string -> magic bytes
+        for ver, mbytes in magics.items():
+            match = re.match(r"(\d+\.\d+)", ver)
+            if match and isinstance(mbytes, (bytes, bytearray)) and len(mbytes) >= 2:
+                table[int.from_bytes(mbytes[:2], "little")] = match.group(1)
     except Exception:
         pass
-    return _BUILTIN_MAGIC
+    return table
 
 
 MAGIC_TABLE = _magic_versions()
@@ -173,11 +173,12 @@ def identify(path: str) -> dict:
             result.update(packager="py2exe", python_version=ver, restorable=True,
                           evidence="embedded ZIP with PYTHONSCRIPT")
             return result
-        if any(n == "__main__.py" or n.endswith("/__main__.py") for n in lower):
+        entry = next((n for n in lower if n.rsplit("/", 1)[-1] in ("__main__.py", "__main__.pyc", "__main__.pyo")), None)
+        if entry:
             # zipapp：shebang + zip，或纯 zip 带 __main__.py
-            ev = "zip with __main__.py"
+            ev = "zip with " + entry
             if head.startswith(b"#!"):
-                ev = "shebang + zip with __main__.py"
+                ev = "shebang + zip with " + entry
             result.update(packager="zipapp", restorable=True, evidence=ev)
             return result
 

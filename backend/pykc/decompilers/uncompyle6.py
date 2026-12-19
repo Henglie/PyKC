@@ -17,11 +17,4 @@ class Uncompyle6Decompiler(BaseDecompiler):
 
     def run(self, job, pyc_path: str, out_path: str) -> dict:
         cli = cli_path("uncompyle6")
-        res = self._run_capture(job, [cli, pyc_path])
-        if not res["ok"]:
-            return res
-        text = res["out"]
-        # 头部可能的版本注释行不影响语法，原样保留
-        with open(out_path, "w", encoding="utf-8") as f:
-            f.write(text)
-        return {"ok": True, "note": None}
+        return self._run_to_source(job, cli, pyc_path, out_path)

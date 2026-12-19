@@ -9,6 +9,9 @@ WEB_DIR = os.path.join(ROOT, "web")
 WORKSPACE_ROOT = os.path.join(ROOT, "工作区")
 THIRD_PARTY_DIR = os.path.join(ROOT, "third_party")      # 运行时装配区（gitignore）
 THIRD_PARTY_BIN = os.path.join(THIRD_PARTY_DIR, "bin")   # pycdc 等二进制
+PYLINGUAL_ENV = os.path.join(THIRD_PARTY_DIR, "pylingual-venv")
+PYLINGUAL_MODELS = os.path.join(THIRD_PARTY_DIR, "pylingual-models")
+PYINSTXTRACTOR_ENV = os.path.join(THIRD_PARTY_DIR, "pyinstxtractor-venv")
 UPLOAD_SUBDIR = "上传"
 SOURCE_SUBDIR = "还原源码"
 EXTRACT_SUBDIR = "解包产物"
@@ -22,6 +25,13 @@ DEFAULT_PORT = 8765
 PER_FILE_TIMEOUT = 180
 # 解包整体超时
 UNPACK_TIMEOUT = 600
+
+# Release safeguards: budgets are shared across nested ZIPs / simultaneous jobs.
+MAX_TOOL_PROCESSES = 8
+TOOL_OUTPUT_LIMIT = 16 * 1024 * 1024
+ZIP_EXPANDED_LIMIT = 4 * 1024 * 1024 * 1024
+ZIP_MEMBER_LIMIT = 100_000
+ZIP_FILE_LIMIT = 2 * 1024 * 1024 * 1024
 
 # 后端进程自身用的解释器（venv 内），外部工具全部经它以 -m 方式调用
 SELF_PYTHON = sys.executable

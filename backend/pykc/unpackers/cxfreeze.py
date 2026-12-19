@@ -9,6 +9,7 @@ import zipfile
 from .. import config
 from . import register_unpacker
 from .base import BaseUnpacker
+from .archive import ExtractionBudget, extract_zip
 
 
 @register_unpacker
@@ -25,11 +26,12 @@ class CxFreezeUnpacker(BaseUnpacker):
     def unpack(self, job, file_path: str, workdir: str) -> dict:
         out_root = os.path.join(workdir, config.EXTRACT_SUBDIR)
         os.makedirs(out_root, exist_ok=True)
+        budget = ExtractionBudget()
 
         # zip（用户打包了整个目录）或带内嵌 zip 的 exe：先解外层
         try:
             with zipfile.ZipFile(file_path) as zf:
-                zf.extractall(out_root)
+                extract_zip(job, zf, out_root, budget)
         except zipfile.BadZipFile:
             pass  # 非 zip，指纹命中的字符串型样本，只能裸放
 
@@ -45,7 +47,7 @@ class CxFreezeUnpacker(BaseUnpacker):
                     inner = os.path.join(base, fn)
                     try:
                         with zipfile.ZipFile(inner) as zf:
-                            zf.extractall(os.path.join(base, "library_zip"))
+                            extract_zip(job, zf, os.path.join(base, "library_zip"), budget)
                         notes.append("library_zip_extracted")
                     except zipfile.BadZipFile:
                         pass

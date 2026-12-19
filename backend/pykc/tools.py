@@ -27,6 +27,45 @@ def pycdc_path() -> str | None:
     return shutil.which("pycdc")
 
 
+def pylingual_python() -> str | None:
+    path = os.path.join(config.PYLINGUAL_ENV, "Scripts" if os.name == "nt" else "bin",
+                        "python.exe" if os.name == "nt" else "python")
+    return path if os.path.isfile(path) else None
+
+
+def pyinstxtractor_python() -> str | None:
+    import json
+    path = os.path.join(config.PYINSTXTRACTOR_ENV, "Scripts" if os.name == "nt" else "bin",
+                        "python.exe" if os.name == "nt" else "python")
+    stamp = os.path.join(config.THIRD_PARTY_DIR, "provenance", "pyinstxtractor-ng.json")
+    try:
+        with open(stamp, encoding="utf-8") as stream:
+            expected = json.load(stream)["source_files"]["pyinstxtractor_ng.py"]
+        with open(os.path.join(config.PYINSTXTRACTOR_ENV, "PYKC_READY.json"), encoding="utf-8") as stream:
+            verified = json.load(stream)["source_sha256"]
+        return path if os.path.isfile(path) and verified == expected else None
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def pyinstxtractor_available(refresh=False):
+    if os.path.isfile(os.path.join(config.THIRD_PARTY_DIR, "provenance", "pyinstxtractor-ng.json")):
+        return pyinstxtractor_python() is not None
+    return module_available("pyinstxtractor_ng", refresh)
+
+
+def pylingual_available(version=None) -> bool:
+    import json
+    if not pylingual_python():
+        return False
+    try:
+        with open(os.path.join(config.PYLINGUAL_MODELS, "ready.json"), encoding="utf-8") as f:
+            versions = json.load(f)["versions"]
+        return version in versions if version else bool(versions)
+    except (OSError, ValueError, KeyError):
+        return False
+
+
 def _module_available(mod: str) -> bool:
     """轻量探测 venv 里是否装了某包（find_spec 不执行包代码，torch 类重包也秒回）。"""
     import subprocess
@@ -53,10 +92,10 @@ def module_available(mod: str, refresh: bool = False) -> bool:
 def tool_status(refresh: bool = False) -> dict:
     """全部外部工具的可用性快照（/api/tools 直接返回它）。"""
     return {
-        "pyinstxtractor": module_available("pyinstxtractor_ng", refresh),
+        "pyinstxtractor": pyinstxtractor_available(refresh),
         "uncompyle6": cli_path("uncompyle6") is not None,
         "decompyle3": cli_path("decompyle3") is not None,
         "pydisasm": cli_path("pydisasm") is not None,
         "pycdc": pycdc_path() is not None,
-        "pylingual": module_available("pylingual", refresh),
+        "pylingual": pylingual_available(),
     }

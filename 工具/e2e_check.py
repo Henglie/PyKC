@@ -11,6 +11,7 @@
   4. 两个下载 zip 存在、可解压、非空
 """
 import argparse
+import ast
 import io
 import json
 import os
@@ -22,6 +23,7 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE = "http://127.0.0.1:8765"
+OPEN = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
 ANCHOR = "kuaichai_marker_feature"
 DEFAULT_SAMPLES = [
     os.path.join(ROOT, "临时", "样本", "dist", "sample_app.exe"),
@@ -32,7 +34,7 @@ DEFAULT_SAMPLES = [
 def post_json(url, obj, timeout=60):
     req = urllib.request.Request(url, data=json.dumps(obj).encode(),
                                  headers={"Content-Type": "application/json"})
-    return json.load(urllib.request.urlopen(req, timeout=timeout))
+    return json.load(OPEN(req, timeout=timeout))
 
 
 def upload(exe_path):
@@ -45,13 +47,13 @@ def upload(exe_path):
     body = head + data + f"\r\n--{boundary}--\r\n".encode()
     req = urllib.request.Request(BASE + "/api/job", data=body,
                                  headers={"Content-Type": "multipart/form-data; boundary=" + boundary})
-    return json.load(urllib.request.urlopen(req, timeout=300))
+    return json.load(OPEN(req, timeout=300))
 
 
 def wait_job(jid, timeout=600):
     t0 = time.time()
     while time.time() - t0 < timeout:
-        snap = json.load(urllib.request.urlopen(f"{BASE}/api/job/{jid}", timeout=30))
+        snap = json.load(OPEN(f"{BASE}/api/job/{jid}", timeout=30))
         if snap["state"] in ("done", "error", "canceled"):
             return snap
         time.sleep(2)
@@ -59,10 +61,13 @@ def wait_job(jid, timeout=600):
 
 
 def main():
+    global BASE
     parser = argparse.ArgumentParser()
+    parser.add_argument("--base", default=BASE, help="本机服务 URL（端口占用自动 +1 时可指定）")
     parser.add_argument("--exe", action="append", default=None,
                         help="测试样本路径，可重复；缺省用已有全部样本")
     args = parser.parse_args()
+    BASE = args.base.rstrip("/")
 
     exes = args.exe or [p for p in DEFAULT_SAMPLES if os.path.isfile(p)]
     if not exes:
@@ -109,12 +114,16 @@ def run_sample(exe_path: str) -> list:
         with open(main_info["source_path"], encoding="utf-8", errors="replace") as f:
             src = f.read()
         src_ok = len(src) > 50
+        try:
+            ast.parse(src, feature_version=tuple(map(int, expected_ver.split("."))))
+        except SyntaxError:
+            src_ok = False
         anchor_ok = ANCHOR in src
     check("主 pyc 还原出源码", src_ok, main_info.get("pyc", ""))
     check(f"源码含锚点 {ANCHOR}", anchor_ok)
 
     try:
-        pv = json.load(urllib.request.urlopen(f"{BASE}/api/job/{jid}/preview", timeout=30))
+        pv = json.load(OPEN(f"{BASE}/api/job/{jid}/preview", timeout=30))
         check("预览接口返回源码", ANCHOR in (pv.get("source") or ""), pv.get("tool", ""))
     except Exception as exc:
         check("预览接口返回源码", False, str(exc))

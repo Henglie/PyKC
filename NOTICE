@@ -27,14 +27,20 @@ Material Symbols（Google）
   用途：界面图标（内联 SVG，rounded weight 400，取自规范库资产库）
   许可：Apache-2.0  https://github.com/google/material-design-icons
 
+PyKC 双头扳手品牌资产（web/logo.svg）
+  用途：实心双头扳手标识；蓝黄两端与可调渐变，顶栏和 favicon 共用
+  许可：项目原创资产，随本项目 GPL-3.0 发行
+
 ━━━ 二、运行时装配（pip 安装或 工具/装配.py 下载进 third_party/）━━━
 
 Flask 3.1.x / Werkzeug 3.1.x
   许可：BSD-3-Clause  https://flask.palletsprojects.com
 
-pyinstxtractor-ng 2025.1.6
+pyinstxtractor-ng 2026.7.3 + PyKC 修复补丁（独立 xdis 6.3.0 环境；主环境仍保留 2025.1.6）
   用途：PyInstaller 解包（exe/elf，支持加密归档）
   许可：GPL-3.0-only  https://github.com/pyinstxtractor/pyinstxtractor-ng
+  修改：namespace 包提取、失败诊断与部分提取返回码；上游 PR https://github.com/pyinstxtractor/pyinstxtractor-ng/pull/24
+  对应源码：third_party/sources/pyinstxtractor-ng-source.zip；补丁/固定基线见 工具/补丁/manifest.json
 
 pycryptodome 3.x（pyinstxtractor-ng 的依赖）
   许可：BSD / 公有领域双重许可  https://github.com/Legrandin/pycryptodome
@@ -48,6 +54,7 @@ decompyle3 3.9.3
   许可：GPL-3.0-or-later  https://github.com/rocky/decompyle3
 
 xdis 6.1.3（uncompyle6/decompyle3 的依赖，另提供 pydisasm 反汇编兜底）
+  解包独立环境为 6.3.0；pylingual 独立环境按其固定依赖装配
   许可：GPL-2.0  https://github.com/rocky/python-xdis
 
 spark-parser 1.9.0（uncompyle6 系依赖）
@@ -56,18 +63,21 @@ spark-parser 1.9.0（uncompyle6 系依赖）
 pycdc（Decompyle++）
   用途：3.9+ 本地反编译兜底（C++ 源码由装配脚本克隆并本地编译 Release 二进制）
   许可：GPL-3.0（源码仓 LICENSE 已核实）  https://github.com/zrax/pycdc
-  合规：源码完整保留于 third_party/src/pycdc（或由装配脚本重新获取），发行二进制同时提供源码获取方式
+  修改：现代函数/调用/栈语义、3.14 opcode 表及循环/空树防护；上游 PR https://github.com/zrax/pycdc/pull/617
+  对应源码：third_party/sources/pycdc-source.zip；二进制/源码校验与固定基线见 third_party/provenance/pycdc.json、工具/补丁/manifest.json
 
 pylingual
   用途：Python 3.7–3.13 反编译（本地部署，模型来自 HuggingFace syssec-utd）
   许可：GPL-3.0  https://github.com/syssec-utd/pylingual
-  说明：不在 PyPI；由 工具/装配.py --pylingual 从官方仓库装进 .venv，模型许可以其 HuggingFace 页面为准
+  说明：由 工具/装配.py --pylingual 从官方仓库装进 third_party/pylingual-venv 独立 Python 3.12 环境；3.8/3.11 模型缓存于 third_party/pylingual-models，模型许可以其 HuggingFace 页面为准
+  修改：纠正事务回滚、代码对象等价结果映射、3.11 嵌套异常模板；上游 PR https://github.com/syssec-utd/pylingual/pull/154 与 /pull/155
+  对应源码：third_party/sources/pylingual-source.zip；两个独立补丁与固定基线见 工具/补丁/manifest.json
 
 Send2Trash
   许可：MIT  https://github.com/arsenetar/send2trash
 
 ━━━ 三、合规说明 ━━
 
-- 本项目本体与 GPL 系组件同以 GPL-3.0 分发；对 GPL 组件未做任何源码修改（material-color-utilities 的后缀补齐为 Apache-2.0 组件）
+- 本项目本体与 GPL 系组件按相应 GPL 条款分发；上述三个引擎含 Henglie 维护的修复，原版权/许可证保留，并随包提供对应源码、补丁、固定版本与 SHA256 记录（material-color-utilities 后缀补齐为 Apache-2.0 组件）
 - third_party/（gitignore）架构保留是为仓库体积与装配灵活性；发行包含外部工具二进制时，随包提供其完整对应源码（装配脚本可复现）
 - 宽松许可组件的原始版权与许可声明均保留在各 vendored 目录内

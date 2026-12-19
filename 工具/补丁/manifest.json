@@ -1,0 +1,26 @@
+{
+  "pycdc": {
+    "repository": "https://github.com/zrax/pycdc.git",
+    "base": "b4289760970dbc399684f1e155ec6d1ea1cc787e",
+    "patches": [{"file": "pycdc-release.patch", "sha256": "376632486d07df53f2214a119510f21ca4f1449d9b85dd6969d7a2e30fe1e0c4"}],
+    "pull_requests": ["https://github.com/zrax/pycdc/pull/617"],
+    "fork_commits": ["88e988be8ecc394b5a48d5686b60e19b6d4d5d2c"]
+  },
+  "pylingual": {
+    "repository": "https://github.com/syssec-utd/pylingual.git",
+    "base": "29aa2d2b53009e989961cafa9f040c0654b34867",
+    "patches": [
+      {"file": "pylingual-release.patch", "sha256": "b0b3e1b13604dc38fea3acbcb3df9d688551e036656383e237d264fd872ec365"},
+      {"file": "pylingual-exceptions.patch", "sha256": "9914a4acd5970d1b02cc9cd48a051d0ab6434f892776263a95cbc82b31395919"}
+    ],
+    "pull_requests": ["https://github.com/syssec-utd/pylingual/pull/154", "https://github.com/syssec-utd/pylingual/pull/155"],
+    "fork_commits": ["ad7aa83c3666d549ad71b2e89c8bc8911a1905ad", "48c308cdf2581fcd6a9f919124c9b8e8ad810633"]
+  },
+  "pyinstxtractor-ng": {
+    "repository": "https://github.com/pyinstxtractor/pyinstxtractor-ng.git",
+    "base": "60fcd65d3e3dc4f29d93527a9fb509ca751abb83",
+    "patches": [{"file": "pyinstxtractor-release.patch", "sha256": "0f2b9b499cac602dc166146ffa95c315edc6288d5e3d2aa69a7998a9224d58d4"}],
+    "pull_requests": ["https://github.com/pyinstxtractor/pyinstxtractor-ng/pull/24"],
+    "fork_commits": ["98e72af54aa32d689edc12d414b26ff3dc45f204"]
+  }
+}

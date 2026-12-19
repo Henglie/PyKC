@@ -8,6 +8,7 @@ import zipfile
 from .. import config
 from . import register_unpacker
 from .base import BaseUnpacker
+from .archive import extract_zip
 
 
 @register_unpacker
@@ -25,10 +26,11 @@ class ZipAppUnpacker(BaseUnpacker):
         out_root = os.path.join(workdir, config.EXTRACT_SUBDIR)
         os.makedirs(out_root, exist_ok=True)
         with zipfile.ZipFile(file_path) as zf:
-            zf.extractall(out_root)
+            extract_zip(job, zf, out_root)
 
         notes = []
         pyc_files = []
+        source_files = []
         has_main_py = False
         for base, _dirs, files in os.walk(out_root):
             for fn in files:
@@ -36,9 +38,12 @@ class ZipAppUnpacker(BaseUnpacker):
                 low = fn.lower()
                 if low.endswith((".pyc", ".pyo")):
                     pyc_files.append(p)
-                elif low == "__main__.py":
-                    has_main_py = True
+                elif low.endswith(".py"):
+                    source_files.append(p)
+                    if low == "__main__.py":
+                        has_main_py = True
         if has_main_py:
             notes.append("zipapp_has_source_main")
         job.log(f"zipapp: {len(pyc_files)} bytecode files")
-        return {"extract_dir": out_root, "pyc_files": pyc_files, "notes": notes}
+        return {"extract_dir": out_root, "pyc_files": pyc_files,
+                "source_files": source_files, "notes": notes}

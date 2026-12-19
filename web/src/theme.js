@@ -29,6 +29,8 @@ const TOKENS = [
 
 let themeMode = localStorage.getItem('pykc-theme') || 'auto'; // auto|light|dark
 let seedColor = localStorage.getItem('pykc-seed') || PY_BLUE;
+if (!['auto', 'light', 'dark'].includes(themeMode)) themeMode = 'auto';
+if (!/^#[0-9a-f]{6}$/i.test(seedColor)) seedColor = PY_BLUE;
 let media = null;
 
 function buildScheme(hex, dark) {
@@ -61,6 +63,7 @@ function render() {
     ? (media && media.matches ? 'dark' : 'light')
     : themeMode;
   document.documentElement.dataset.theme = effective;
+  document.documentElement.style.colorScheme = effective;
   const scheme = buildScheme(seedColor, effective === 'dark');
   const yellow = buildScheme(PY_YELLOW, effective === 'dark');
   applyScheme(scheme, yellow);

@@ -30,11 +30,19 @@ export function setLang(next) {
 }
 
 export function applyStaticText() {
+  document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+  document.documentElement.dir = 'ltr';
+  document.title = t('app.title') + ' · PyKC';
   document.querySelectorAll('[data-i18n]').forEach((el) => {
     el.textContent = t(el.getAttribute('data-i18n'));
   });
   document.querySelectorAll('[data-tip]').forEach((el) => {
-    el.setAttribute('data-tip', t(el.getAttribute('data-tip')));
+    const text = t(el.getAttribute('data-tip'));
+    el.setAttribute('data-tip-text', text);
+    el.setAttribute('aria-label', text);
+  });
+  document.querySelectorAll('[data-aria]').forEach((el) => {
+    el.setAttribute('aria-label', t(el.getAttribute('data-aria')));
   });
 }
 

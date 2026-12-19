@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- PyKC original solid double-open-ended wrench. -->
+  <defs>
+    <linearGradient id="wrenchFill" gradientUnits="userSpaceOnUse" x1="6" y1="32" x2="58" y2="32">
+      <stop offset="0" stop-color="#3776AB"/>
+      <stop offset="0.32" stop-color="#3776AB"/>
+      <stop offset="0.68" stop-color="#FFD43B"/>
+      <stop offset="1" stop-color="#FFD43B"/>
+    </linearGradient>
+    <path id="wrench" d="M4 23C8 19 16 18 22 22C24 23 26 26 27 28H37C39 22 44 19 50 19C54 19 58 20 60 23Q61 24 59 25H53L49 29V35L53 39H59Q61 40 60 41C56 45 48 47 42 42C40 41 38 38 37 36H27C25 42 20 45 14 45C10 45 6 44 4 41Q3 40 5 39H11L15 35V29L11 25H5Q3 24 4 23Z"/>
+  </defs>
+  <use href="#wrench" fill="url(#wrenchFill)" transform="rotate(45 32 32)"/>
+</svg>

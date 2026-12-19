@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import zipfile
+from send2trash import send2trash
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VENV_PY = os.path.join(ROOT, ".venv", "Scripts" if os.name == "nt" else "bin",
@@ -25,11 +26,14 @@ VERSION = re.search(r'APP_VERSION = "([^"]+)"',
 
 COPY_DIRS = {
     "backend": None, "web": None,
+    "工具": None, "介绍图片": None,
     os.path.join("third_party", "bin"): os.path.join("third_party", "bin"),
+    os.path.join("third_party", "sources"): os.path.join("third_party", "sources"),
+    os.path.join("third_party", "provenance"): os.path.join("third_party", "provenance"),
+    os.path.join("third_party", "wheels", "pyinstxtractor"): os.path.join("third_party", "wheels", "pyinstxtractor"),
 }
-COPY_FILES = ["点我启动.py", "requirements.txt", "LICENSE", "NOTICE", "README.md"]
-EXCLUDE_NAMES = {"__pycache__", ".git", ".venv", "工作区", "临时", "dist",
-                 "third_party", "介绍图片", "工具", "多Agent协作.md", "PROGRESS.md"}
+COPY_FILES = ["点我启动.py", "requirements.txt", "LICENSE", "NOTICE", "README.md", "发布前审查.md"]
+EXCLUDE_NAMES = {"__pycache__", ".git", ".venv", "工作区", "临时", "dist"}
 
 
 def log(msg):
@@ -54,7 +58,7 @@ def main():
 
     stage = os.path.join(DIST, "PyKC")
     if os.path.isdir(stage):
-        shutil.rmtree(stage)
+        send2trash(stage)
     os.makedirs(stage)
 
     # 1) 源码与文档
@@ -80,9 +84,11 @@ def main():
         f.write(f"""Python 快拆 PyKC v{VERSION} 内测版
 ================================
 
-1. 本机需已装 Python 3.9+（推荐 3.11 / 3.12，应用商店版无效请装官方版）
+1. 本机需已装 Python 3.11+（推荐 3.11 / 3.12，应用商店版无效请装官方版）
 2. 双击 点我启动.py：首次自动装配（离线包自带依赖，全程可无网），浏览器自动打开
 3. 拖入 exe / zipapp / pyc 即用；详见 README.md
+4. MCP：页面「工具箱状态」复制当前 /mcp 地址；stdio 桥为 backend/mcp_stdio.py
+5. 右上配色面板可调整实心双头扳手颜色与渐变；Firefox 手动菜单已修复
 
 杀软提示：pycdc.exe 为无签名本地编译程序，可能被误报，请酌情加白。
 许可：GPL-3.0（详见 LICENSE 与 NOTICE；third_party/bin 的 GPL 工具源码获取方式见 NOTICE）。
@@ -91,7 +97,7 @@ def main():
     # 4) 压 zip
     zip_path = os.path.join(DIST, f"PyKC-{VERSION}-内测版.zip")
     if os.path.isfile(zip_path):
-        os.remove(zip_path)
+        send2trash(zip_path)
     n = 0
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         for base, _dirs, files in os.walk(stage):
@@ -106,6 +112,16 @@ def main():
     with zipfile.ZipFile(zip_path) as zf:
         names = set(zf.namelist())
         need = ["PyKC/点我启动.py", "PyKC/backend/server.py", "PyKC/web/index.html",
+                "PyKC/backend/mcp_stdio.py", "PyKC/backend/pykc/mcp.py", "PyKC/backend/pykc/service.py",
+                "PyKC/backend/pykc/unpackers/pyc.py", "PyKC/web/src/brand.js",
+                "PyKC/backend/pykc/unpackers/archive.py", "PyKC/backend/pykc/process_group.py",
+                "PyKC/backend/pykc/pylingual_runner.py", "PyKC/工具/release_check.py",
+                "PyKC/工具/sync_check.cjs", "PyKC/工具/quality_check.py", "PyKC/发布前审查.md",
+                "PyKC/工具/pyinstxtractor_env.py", "PyKC/工具/补丁/manifest.json",
+                "PyKC/third_party/sources/pycdc-source.zip", "PyKC/third_party/sources/pyinstxtractor-ng-source.zip",
+                "PyKC/third_party/provenance/pycdc.json", "PyKC/third_party/provenance/pyinstxtractor-ng.json",
+                "PyKC/web/logo.svg", "PyKC/web/third_party/@material/web/button/filled-button.js",
+                "PyKC/工具/装配.py", "PyKC/介绍图片/主界面-浅色.png",
                 "PyKC/LICENSE", "PyKC/NOTICE", "PyKC/启动说明.txt"]
         need += [f"PyKC/third_party/bin/{n}" for n in os.listdir(os.path.join(stage, "third_party", "bin"))]
         missing = [x for x in need if x not in names]

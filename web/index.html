@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Python 快拆 · PyKC</title>
   <meta name="color-scheme" content="light dark">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2' y='2' width='13' height='13' rx='4' fill='%233776AB'/%3E%3Crect x='9' y='9' width='13' height='13' rx='4' fill='%23FFD43B'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="logo.svg">
   <script type="importmap">
   {
     "imports": {
@@ -31,12 +31,11 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <svg class="logo" viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="2" y="2" width="13" height="13" rx="4" class="logo-blue"></rect>
-        <rect x="9" y="9" width="13" height="13" rx="4" class="logo-yellow"></rect>
+      <svg class="logo" data-brand-logo viewBox="0 0 64 64" aria-hidden="true">
+        <image href="logo.svg" width="64" height="64"></image>
       </svg>
       <span class="brand-name" data-i18n="app.title">Python 快拆</span>
-      <span class="brand-ver" id="ver">v0.0.0</span>
+      <span class="brand-ver" id="ver"></span>
     </div>
     <div class="topbar-actions">
       <md-icon-button id="btnSeed" data-tip="theme.seed">
@@ -45,17 +44,46 @@
       <md-icon-button id="btnTheme" data-tip="theme.auto">
         <span class="i" data-icon="brightness_auto"></span>
       </md-icon-button>
-      <md-icon-button id="btnLang">
+      <md-icon-button id="btnLang" data-tip="language.switch">
         <span class="lang-label" id="langLabel">EN</span>
       </md-icon-button>
     </div>
-    <div class="seed-menu" id="seedMenu" hidden></div>
+    <div class="seed-menu" id="seedMenu" hidden>
+      <div class="settings-title" data-i18n="theme.seed"></div>
+      <div class="seed-swatches" id="seedSwatches"></div>
+      <div class="brand-editor">
+        <div class="brand-editor-head">
+          <svg class="brand-preview" data-brand-logo viewBox="0 0 64 64" aria-hidden="true"></svg>
+          <div>
+            <div class="settings-title" data-i18n="brand.title"></div>
+            <div class="dim settings-hint" data-i18n="brand.hint"></div>
+          </div>
+        </div>
+        <div class="brand-colors">
+          <md-filled-tonal-button id="btnBrandBlue">
+            <span class="brand-color-swatch blue" slot="icon"></span>
+            <span data-i18n="brand.color_a"></span>
+          </md-filled-tonal-button>
+          <md-filled-tonal-button id="btnBrandYellow">
+            <span class="brand-color-swatch yellow" slot="icon"></span>
+            <span data-i18n="brand.color_b"></span>
+          </md-filled-tonal-button>
+          <input type="color" id="brandBlue" value="#3776AB" hidden>
+          <input type="color" id="brandYellow" value="#FFD43B" hidden>
+        </div>
+        <div class="brand-slider-head"><span data-i18n="brand.gradient"></span><output id="brandBlendValue"></output></div>
+        <md-slider id="brandBlend" min="0" max="100" value="36"></md-slider>
+        <div class="brand-slider-head"><span data-i18n="brand.direction"></span><output id="brandAngleValue"></output></div>
+        <md-slider id="brandAngle" min="0" max="180" step="5" value="45"></md-slider>
+        <md-text-button id="btnBrandReset"><span data-i18n="brand.reset"></span></md-text-button>
+      </div>
+    </div>
   </header>
 
   <main class="page">
     <!-- 拖放 / 一键拆解 -->
     <section class="hero card">
-      <div class="dropzone" id="dropzone" tabindex="0" role="button">
+      <div class="dropzone" id="dropzone" tabindex="0" role="button" data-aria="drop.browse">
         <span class="dz-icon" data-icon="upload"></span>
         <div class="dz-text">
           <div class="dz-title" data-i18n="drop.title">拖入文件开始</div>
@@ -72,15 +100,16 @@
         <span class="i small" data-icon="description"></span>
         <span class="filebar-name" id="fileName"></span>
         <span class="filebar-size dim" id="fileSize"></span>
+        <span class="file-status" id="fileStatus" role="status"></span>
         <span class="grow"></span>
-        <md-icon-button id="btnClearFile">
+        <md-icon-button id="btnClearFile" data-tip="file.clear">
           <span class="i" data-icon="close"></span>
         </md-icon-button>
       </div>
 
-      <div class="runbar">
+      <div class="runbar" aria-live="polite">
         <div class="runbar-progress" id="progressWrap" hidden>
-          <md-linear-progress id="progress" value="0"></md-linear-progress>
+          <md-linear-progress id="progress" value="0" data-aria="state.running"></md-linear-progress>
           <div class="stageline">
             <span id="stageLabel" class="stage-label"></span>
             <span id="stageDetail" class="dim ellipsis"></span>
@@ -103,11 +132,11 @@
     </section>
 
     <!-- 结果 -->
-    <section class="card result" id="resultCard" hidden>
+    <section class="card result" id="resultCard" hidden aria-live="polite">
       <div class="chips" id="resultChips"></div>
       <div class="notes" id="notesBar" hidden></div>
 
-      <div class="preview">
+      <div class="preview" id="previewWrap">
         <div class="preview-head">
           <span class="i small" data-icon="code"></span>
           <span id="previewName" class="preview-name"></span>
@@ -119,10 +148,10 @@
             <span class="i" data-icon="terminal"></span>
           </md-icon-button>
         </div>
-        <pre class="preview-code" id="previewCode"></pre>
+        <pre class="preview-code" id="previewCode" tabindex="0" data-aria="preview.title"></pre>
       </div>
 
-      <div class="downloads">
+      <div class="downloads" id="downloadsWrap">
         <md-filled-button id="dlSource" disabled>
           <span class="i" data-icon="code" slot="icon"></span>
           <span data-i18n="download.source">下载源码文件</span>
@@ -142,14 +171,14 @@
         <span class="dim manual-hint" data-i18n="manual.hint"></span>
       </div>
       <div class="manual-row">
-        <label class="field">
+        <div class="field">
           <span class="field-label" data-i18n="manual.unpacker">解包工具</span>
           <md-outlined-select id="selUnpacker"></md-outlined-select>
-        </label>
-        <label class="field">
+        </div>
+        <div class="field">
           <span class="field-label" data-i18n="manual.decompiler">反编译工具</span>
           <md-outlined-select id="selDecompiler"></md-outlined-select>
-        </label>
+        </div>
         <md-filled-tonal-button id="btnRerun" disabled>
           <span class="i" data-icon="refresh" slot="icon"></span>
           <span data-i18n="manual.run">按我的选择重跑</span>
@@ -169,6 +198,7 @@
         </md-text-button>
       </div>
       <div class="recent-list" id="recentList"></div>
+      <div class="dim recent-hint" data-i18n="recent.session"></div>
     </section>
 
     <!-- 工具箱状态 -->
@@ -179,11 +209,17 @@
         <span class="dim" data-i18n="tools.howto"></span>
       </div>
       <div class="chips" id="toolsChips"></div>
+      <div class="mcp-status" id="mcpStatus" hidden>
+        <span class="i small" data-icon="terminal"></span>
+        <span data-i18n="mcp.title"></span>
+        <code id="mcpUrl"></code>
+        <md-text-button id="btnCopyMcp"><span data-i18n="mcp.copy"></span></md-text-button>
+      </div>
     </section>
   </main>
 
   <footer class="foot dim" id="foot"></footer>
 
-  <div class="toast" id="toast" hidden></div>
+   <div class="toast" id="toast" hidden role="status" aria-live="polite"></div>
 </body>
 </html>

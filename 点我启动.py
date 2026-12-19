@@ -5,6 +5,7 @@
 职责：选解释器 → 备好 venv 与依赖 → 拉起后端 → 探活后开浏览器。
 跨平台：Windows 双击（py launcher 关联）/ macOS·Linux `python3 点我启动.py`。
 """
+import argparse
 import os
 import socket
 import subprocess
@@ -48,14 +49,19 @@ def probe(cmd) -> str | None:
 def find_host_python() -> str | None:
     """找一个可用的宿主解释器建 venv（venv 已存在则直接用它）。"""
     if os.path.isfile(venv_python()):
+        r = subprocess.run([venv_python(), "-c", "import sys;sys.exit(sys.version_info < (3, 11))"],
+                           capture_output=True, timeout=30)
+        if r.returncode != 0:
+            log("现有 .venv 需 Python 3.11+；请将旧环境移出项目后重试。")
+            return None
         return venv_python()
     candidates = []
     py = "py.exe" if os.name == "nt" else "python3"
     for ver in WANTED:
-        candidates.append([py, f"-{ver}"])
+        candidates.append([py, f"-{ver}"] if os.name == "nt" else [f"python{ver}"])
     candidates.append([py])
     candidates.append(["python3"], )
-    if (sys.version_info[:2] >= (3, 9)) and os.path.isfile(sys.executable):
+    if (sys.version_info[:2] >= (3, 11)) and os.path.isfile(sys.executable):
         candidates.append([sys.executable])
     for cmd in candidates:
         exe = probe(cmd)
@@ -64,11 +70,12 @@ def find_host_python() -> str | None:
                 r = subprocess.run([exe, "-c", "import sys;print('%d.%d'%sys.version_info[:2])"],
                                    capture_output=True, text=True, timeout=30)
                 ver = r.stdout.strip()
+                if r.returncode != 0 or tuple(int(n) for n in ver.split(".")) < (3, 11):
+                    continue
             except Exception:
-                ver = ""
-            if ver >= "3.9":
-                log(f"宿主解释器 {exe} ({ver})")
-                return exe
+                continue
+            log(f"宿主解释器 {exe} ({ver})")
+            return exe
     return None
 
 
@@ -78,7 +85,8 @@ def run_quiet(exe, args, timeout=900):
 
 
 def ensure_deps(vp: str):
-    need = ["import flask", "import pyinstxtractor_ng", "import send2trash"]
+    need = [f"import {name}" for name in
+            ("flask", "pyinstxtractor_ng", "send2trash", "xdis", "uncompyle6", "decompyle3")]
     r = subprocess.run([vp, "-c", ";".join(need)], capture_output=True, timeout=120)
     if r.returncode == 0:
         return
@@ -109,12 +117,13 @@ def free_port() -> int:
 
 def wait_alive(port, proc, timeout=60) -> bool:
     url = f"http://127.0.0.1:{port}/api/version"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     deadline = time.time() + timeout
     while time.time() < deadline:
         if proc.poll() is not None:
             return False
         try:
-            with urllib.request.urlopen(url, timeout=2) as resp:
+            with opener.open(url, timeout=2) as resp:
                 if resp.status == 200:
                     return True
         except Exception:
@@ -123,9 +132,12 @@ def wait_alive(port, proc, timeout=60) -> bool:
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Python 快拆")
+    parser.add_argument("--no-browser", action="store_true")
+    args = parser.parse_args()
     host_py = find_host_python()
     if host_py is None:
-        log("找不到 Python 3.9+，请先安装 Python（推荐 3.11 / 3.12）。")
+        log("找不到 Python 3.11+，请先安装 Python（推荐 3.11 / 3.12）。")
         raise SystemExit(1)
 
     if not os.path.isfile(venv_python()):
@@ -136,6 +148,12 @@ def main():
             raise SystemExit(1)
     vp = venv_python()
     ensure_deps(vp)
+    extractor_setup = os.path.join(ROOT, "工具", "pyinstxtractor_env.py")
+    if os.path.isfile(os.path.join(ROOT, "third_party", "provenance", "pyinstxtractor-ng.json")):
+        log("校验并装配修复版解包引擎 ……")
+        r = run_quiet(vp, [extractor_setup])
+        if r.returncode != 0:
+            raise SystemExit("修复版解包引擎装配失败；请检查 wheel 校验或运行 工具/装配.py --pyinstxtractor")
 
     port = free_port()
     log(f"启动服务：http://127.0.0.1:{port}")
@@ -144,8 +162,9 @@ def main():
         cwd=ROOT, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     try:
         if wait_alive(port, proc):
-            log("就绪，正在打开浏览器……（关闭本窗口即退出）")
-            webbrowser.open(f"http://127.0.0.1:{port}")
+            log("就绪（关闭本窗口即退出）")
+            if not args.no_browser:
+                webbrowser.open(f"http://127.0.0.1:{port}")
         else:
             log("服务启动失败，请把上方报错反馈给作者。")
         proc.wait()

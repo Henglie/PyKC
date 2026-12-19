@@ -10,12 +10,13 @@ import zipfile
 from .. import config
 from . import register_unpacker
 from .base import BaseUnpacker
+from .archive import extract_zip
 
 
 def _extract_zip(job, file_path: str, out_root: str) -> str:
     os.makedirs(out_root, exist_ok=True)
     with zipfile.ZipFile(file_path) as zf:
-        zf.extractall(out_root)
+        extract_zip(job, zf, out_root)
     return out_root
 
 

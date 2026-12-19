@@ -17,9 +17,4 @@ class Decompyle3Decompiler(BaseDecompiler):
 
     def run(self, job, pyc_path: str, out_path: str) -> dict:
         cli = cli_path("decompyle3")
-        res = self._run_capture(job, [cli, pyc_path])
-        if not res["ok"]:
-            return res
-        with open(out_path, "w", encoding="utf-8") as f:
-            f.write(res["out"])
-        return {"ok": True, "note": None}
+        return self._run_to_source(job, cli, pyc_path, out_path)

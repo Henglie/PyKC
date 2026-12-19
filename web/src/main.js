@@ -8,23 +8,63 @@ import '@material/web/iconbutton/icon-button.js';
 import '@material/web/progress/linear-progress.js';
 import '@material/web/select/outlined-select.js';
 import '@material/web/select/select-option.js';
+import '@material/web/slider/slider.js';
 
-import { iconSvg, icons } from './icons.js';
+import { iconSvg } from './icons.js';
 import { api } from './api.js';
 import { t, getLang, setLang, applyStaticText } from './i18n/index.js';
-import { initTheme, cycleThemeMode, setSeed, getSeed, SEEDS, PY_BLUE } from './theme.js';
+import { initTheme, cycleThemeMode, setSeed, getSeed, SEEDS } from './theme.js';
 import { highlightPython } from './highlight.js';
+import { initBrand, refreshBrandText } from './brand.js';
 
 const $ = (id) => document.getElementById(id);
 
 const state = {
   file: null,
   jobId: null,
+  jobGeneration: 0,
   es: null,
   running: false,
   result: null,
   tools: null,
+  uploading: false,
+  restoring: false,
+  cleaning: false,
+  canceling: false,
+  uploadToken: 0,
+  resultToken: 0,
+  recentToken: 0,
+  toolsRenderToken: 0,
+  jobs: [],
+  stageKey: 'stage.waiting',
+  stageError: null,
+  version: '',
 };
+
+function busy() { return state.running || state.uploading || state.restoring || state.cleaning; }
+
+function syncControls() {
+  const locked = busy();
+  $('btnRun').disabled = locked || !state.jobId;
+  $('btnRerun').disabled = locked || !state.jobId;
+  $('btnBrowse').disabled = state.running || state.restoring || state.cleaning;
+  $('btnClearFile').disabled = state.running || state.restoring || state.cleaning;
+  $('dropzone').setAttribute('aria-disabled', String($('btnBrowse').disabled));
+  $('btnCancel').hidden = !state.running;
+  $('btnCancel').disabled = state.canceling;
+  $('selUnpacker').disabled = locked || !state.tools;
+  $('selDecompiler').disabled = locked || !state.tools;
+  $('btnCleanAll').disabled = locked || !state.jobs.some((j) => j.state !== 'running');
+  $('recentList').querySelectorAll('md-text-button').forEach((btn) => { btn.disabled = locked; });
+  $('fileStatus').textContent = !state.file ? '' : t(state.uploading ? 'file.uploading'
+    : state.running ? (state.canceling ? 'state.canceling' : 'state.running')
+    : state.jobId ? 'file.ready' : 'file.failed');
+}
+
+function renderStage() {
+  $('stageLabel').textContent = t(state.stageKey);
+  if (state.stageError !== null) $('stageDetail').textContent = friendlyError(state.stageError);
+}
 
 /* ───────── 基础渲染 ───────── */
 function hydrateIcons(root = document) {
@@ -52,44 +92,58 @@ function fmtSize(n) {
 
 /* ───────── 文件选择 ───────── */
 function setFile(file) {
-  if (!file) return;
+  if (!file || state.running || state.restoring || state.cleaning) return;
+  if (state.es) { state.es.close(); state.es = null; }
   state.file = file;
+  state.jobId = null;
+  state.jobGeneration = 0;
+  state.uploading = true;
   $('fileName').textContent = file.name;
   $('fileSize').textContent = fmtSize(file.size);
   $('filebar').hidden = false;
-  $('btnRun').disabled = false;
   hideResult();
   setProgressIdle();
-  upload(file);
+  syncControls();
+  upload(file, ++state.uploadToken);
 }
 
-async function upload(file) {
+async function upload(file, token) {
   try {
     const r = await api.createJob(file);
+    if (token !== state.uploadToken) return;
     state.jobId = r.job_id;
-    $('btnRerun').disabled = false;
   } catch (e) {
-    toast(String(e));
+    if (token === state.uploadToken) toast(t('file.failed') + ' · ' + String(e));
+  } finally {
+    if (token === state.uploadToken) {
+      state.uploading = false;
+      syncControls();
+    }
+    loadRecent();
   }
 }
 
 function clearFile() {
+  if (state.running || state.restoring) return;
+  ++state.uploadToken;
+  state.uploading = false;
   state.file = null;
   state.jobId = null;
   if (state.es) { state.es.close(); state.es = null; }
   $('filebar').hidden = true;
-  $('btnRun').disabled = true;
-  $('btnRerun').disabled = true;
   hideResult();
   setProgressIdle();
+  syncControls();
 }
 
 /* ───────── 进度 ───────── */
 function setProgressIdle() {
+  state.stageKey = 'stage.waiting';
+  state.stageError = null;
   $('progressWrap').hidden = true;
   $('progress').removeAttribute('indeterminate');
   $('progress').value = 0;
-  $('stageLabel').textContent = t('stage.waiting');
+  renderStage();
   $('stageDetail').textContent = '';
   $('stagePercent').textContent = '';
   $('logline').hidden = true;
@@ -102,20 +156,24 @@ const STAGE_KEYS = {
 
 /* ───────── 拆解 ───────── */
 async function startJob(opts) {
+  if (busy()) return;
   if (!state.jobId) { toast(t('err.upload_first')); return; }
+  setProgressIdle();
   hideResult();
   state.running = true;
-  $('btnRun').disabled = true;
-  $('btnCancel').hidden = false;
-  $('btnRerun').disabled = true;
+  state.canceling = false;
+  syncControls();
   $('progressWrap').hidden = false;
   $('progress').setAttribute('indeterminate', '');
-  $('stageLabel').textContent = t('stage.identify');
+  state.stageKey = 'stage.identify';
+  renderStage();
   $('stageDetail').textContent = '';
   $('stagePercent').textContent = '';
   try {
     await api.startJob(state.jobId, opts);
+    toast(t(opts.mode === 'manual' ? 'toast.rerun' : 'toast.started'));
     connectSSE();
+    loadRecent();
   } catch (e) {
     finishRun(false, String(e));
   }
@@ -126,19 +184,26 @@ function connectSSE() {
   const es = new EventSource(api.eventsUrl(state.jobId));
   state.es = es;
   es.onmessage = (ev) => {
+    if (state.es !== es) return;
     let data;
     try { data = JSON.parse(ev.data); } catch { return; }
     handleEvent(data);
   };
-  es.onerror = () => { /* finish 事件后正常关闭 */ };
+  es.onerror = () => {
+    if (state.es === es && state.running) {
+      $('logline').hidden = false;
+      $('logline').textContent = t('stage.connecting');
+    }
+  };
 }
 
 function handleEvent(ev) {
   if (ev.type === 'stage') {
     const key = STAGE_KEYS[ev.stage];
-    if (key) $('stageLabel').textContent = t(key);
+    if (key) { state.stageKey = key; renderStage(); }
     if (ev.stage === 'unpack') $('progress').removeAttribute('indeterminate');
   } else if (ev.type === 'progress') {
+    if (STAGE_KEYS[ev.stage]) { state.stageKey = STAGE_KEYS[ev.stage]; renderStage(); }
     if (ev.percent >= 35 && $('progress').hasAttribute('indeterminate')) {
       $('progress').removeAttribute('indeterminate');
     }
@@ -155,24 +220,28 @@ function handleEvent(ev) {
 }
 
 async function finishRun(ok, error, stateName) {
-  state.running = false;
-  $('btnCancel').hidden = true;
-  $('btnRun').disabled = !state.file;
-  $('btnRerun').disabled = !state.jobId;
+  // Keep controls locked while fetching the final preview.
+  $('progress').removeAttribute('indeterminate');
+  state.canceling = false;
   if (ok) {
     await renderResult();
     $('progress').value = 1;
     $('stagePercent').textContent = '100%';
+    state.stageKey = 'state.done';
+    $('stageDetail').textContent = '';
   } else {
-    $('stageLabel').textContent = t(stateName === 'canceled' ? 'state.canceled' : 'state.error');
-    $('stageDetail').textContent = friendlyError(error);
+    state.stageKey = stateName === 'canceled' ? 'state.canceled' : 'state.error';
+    state.stageError = error || '';
     if (stateName !== 'canceled') toast(friendlyError(error));
   }
+  state.running = false;
+  renderStage();
+  syncControls();
   loadRecent();
 }
 
 function friendlyError(error) {
-  if (!error) return t('state.error');
+  if (!error) return '';
   if (error.startsWith('nuitka') || error.includes('not_restorable')) return t('err.nuitka_compiled');
   if (error === 'unknown_format') return t('err.unknown_format');
   if (error === 'no_bytecode_found') return t('err.no_bytecode_found');
@@ -184,16 +253,20 @@ function friendlyError(error) {
 
 /* ───────── 结果渲染 ───────── */
 async function renderResult() {
+  const id = state.jobId;
+  const token = ++state.resultToken;
   let snap;
-  try { snap = await api.job(state.jobId); } catch { return; }
+  try { snap = await api.job(id); } catch { return; }
+  if (id !== state.jobId || token !== state.resultToken) return;
   const r = snap.result || {};
+  state.jobGeneration = snap.generation ?? 0;
   state.result = r;
   const ident = r.identification || {};
   const notRestorable = r.not_restorable;
 
   const chips = [];
   const chip = (label, value, cls = '') => {
-    chips.push(`<span class="chip ${cls}"><b>${label}</b> ${value}</span>`);
+    chips.push(`<span class="chip ${cls}"><b>${escapeHtml(label)}</b> ${escapeHtml(value)}</span>`);
   };
   if (notRestorable) {
     chip(t('result.packager'), t('packager.nuitka'), 'bad');
@@ -207,27 +280,36 @@ async function renderResult() {
   }
   $('resultChips').innerHTML = chips.join('');
 
-  if (!notRestorable) {
+  $('previewWrap').hidden = !!notRestorable;
+  $('downloadsWrap').hidden = !!notRestorable;
+  let p = null;
+  if (!notRestorable && r.main) {
     try {
-      const p = await api.preview(state.jobId);
-      $('previewName').textContent = p.name || '';
-      $('previewTool').textContent = p.tool || '';
-      $('previewVer').textContent = p.pyver || '';
-      $('previewTrunc').hidden = !p.truncated;
-      if (p.truncated) $('previewTrunc').textContent = t('preview.truncated');
-      $('previewCode').innerHTML = highlightPython(p.source || t('preview.none'));
-    } catch {
-      $('previewName').textContent = '';
-      $('previewTool').textContent = '';
-      $('previewVer').textContent = '';
-      $('previewTrunc').hidden = true;
-      $('previewCode').innerHTML = highlightPython(t('preview.none'));
-    }
-    $('dlSource').disabled = false;
-    $('dlUnpacked').disabled = false;
+      p = await api.preview(id);
+    } catch { /* no preview */ }
   }
+  if (id !== state.jobId || token !== state.resultToken) return;
+  if (p) {
+    $('previewName').textContent = p.name || '';
+    $('previewTool').textContent = p.tool || '';
+    $('previewVer').textContent = p.pyver || '';
+    $('previewTrunc').hidden = !p.truncated;
+    if (p.truncated) $('previewTrunc').textContent = t('preview.truncated');
+    $('previewCode').innerHTML = highlightPython(p.source || t('preview.none'));
+  } else {
+    $('previewName').textContent = '';
+    $('previewTool').textContent = '';
+    $('previewVer').textContent = '';
+    $('previewTrunc').hidden = true;
+    $('previewCode').innerHTML = highlightPython(t('preview.none'));
+  }
+  $('btnCopy').disabled = !p?.source;
+  $('previewTool').hidden = !p?.tool;
+  $('previewVer').hidden = !p?.pyver;
+  $('dlSource').disabled = !r.downloads?.source;
+  $('dlUnpacked').disabled = !r.downloads?.unpacked;
   // 后端提示（cx_Freeze 请拖目录 zip / py2exe 主脚本原样保留 等）
-  const notes = r.notes || [];
+  const notes = notRestorable ? ['nuitka_not_restorable'] : r.notes || [];
   const bar = $('notesBar');
   bar.innerHTML = '';
   bar.hidden = notes.length === 0;
@@ -235,13 +317,15 @@ async function renderResult() {
     const item = document.createElement('div');
     item.className = 'note-item';
     item.innerHTML = `<span class="i small">${iconSvg('info')}</span>` +
-      `<span>${t('note.' + n, undefined, n)}</span>`;
+      `<span>${escapeHtml(t('note.' + n, undefined, n))}</span>`;
     bar.appendChild(item);
   }
   $('resultCard').hidden = false;
 }
 
 function hideResult() {
+  ++state.resultToken;
+  state.result = null;
   $('resultCard').hidden = true;
   $('dlSource').disabled = true;
   $('dlUnpacked').disabled = true;
@@ -252,6 +336,13 @@ async function loadTools() {
   let data;
   try { data = await api.tools(); } catch { return; }
   state.tools = data;
+  renderTools();
+}
+
+async function renderTools() {
+  const data = state.tools;
+  if (!data) return;
+  const token = ++state.toolsRenderToken;
 
   // 工具箱 chips
   const chips = [];
@@ -262,34 +353,51 @@ async function loadTools() {
 
   // 手动模式选项
   const us = $('selUnpacker');
-  us.innerHTML = '';
-  const decs = (data.decompilers || []).filter((d) => d.id !== 'disasm' || true);
+  const ds = $('selDecompiler');
+  const unpackerValue = us.value || '';
+  const decompilerValue = ds.value || '';
+  const addOption = (select, value, label) => {
+    const opt = document.createElement('md-select-option');
+    opt.setAttribute('value', value);
+    opt.displayText = label;
+    const headline = document.createElement('span');
+    headline.slot = 'headline';
+    headline.textContent = label;
+    opt.appendChild(headline);
+    opt.selected = value === (select === us ? unpackerValue : decompilerValue);
+    select.appendChild(opt);
+  };
+  us.replaceChildren();
+  addOption(us, '', t('manual.auto'));
   for (const u of data.unpackers || []) {
     if (!u.restorable || !u.available) continue;
-    const opt = document.createElement('md-select-option');
-    opt.setAttribute('value', u.id);
-    opt.textContent = t(u.label_key);
-    us.appendChild(opt);
+    addOption(us, u.id, t(u.label_key));
   }
-  const ds = $('selDecompiler');
-  ds.innerHTML = '';
-  for (const d of decs) {
+  ds.replaceChildren();
+  addOption(ds, '', t('manual.pick'));
+  for (const d of data.decompilers || []) {
     if (!d.available) continue;
-    const opt = document.createElement('md-select-option');
-    opt.setAttribute('value', d.id);
-    opt.textContent = t(d.label_key);
-    ds.appendChild(opt);
+    addOption(ds, d.id, t(d.label_key));
   }
+  us.setAttribute('aria-label', t('manual.unpacker'));
+  ds.setAttribute('aria-label', t('manual.decompiler'));
+  syncControls();
+  // M3 reads the initial selection before dynamically inserted options exist.
+  // Select again after the menu's slot/update cycle to populate its field text.
+  await Promise.all([us.updateComplete, ds.updateComplete]);
+  if (token !== state.toolsRenderToken) return;
+  us.value = unpackerValue;
+  ds.value = decompilerValue;
 }
 
 function rerunManual() {
+  if (busy()) return;
   if (!state.jobId) { toast(t('err.upload_first')); return; }
   const u = $('selUnpacker').value;
   const d = $('selDecompiler').value;
   if (!d) { toast(t('err.pick_tools')); return; }
   const opts = { mode: 'manual', decompiler: d };
   if (u) opts.unpacker = u;
-  toast(t('toast.rerun'));
   startJob(opts);
 }
 
@@ -298,21 +406,31 @@ const STATE_KEYS = { uploaded: 'state.uploaded', running: 'state.running',
                      done: 'state.done', error: 'state.error', canceled: 'state.canceled' };
 
 async function loadRecent() {
+  const token = ++state.recentToken;
   let data;
   try { data = await api.jobs(); } catch { return; }
+  if (token !== state.recentToken) return;
   const jobs = data.jobs || [];
+  state.jobs = jobs;
   $('recentCard').hidden = jobs.length === 0;
   const list = $('recentList');
   list.innerHTML = '';
   for (const j of jobs.slice(0, 8)) {
     const row = document.createElement('div');
     row.className = 'recent-item';
-    const time = new Date(j.created * 1000).toLocaleString();
+    const time = new Date(j.created * 1000).toLocaleString(getLang() === 'zh' ? 'zh-CN' : 'en');
     const stateCls = j.state === 'done' ? 'ok' : (j.state === 'error' ? 'bad' : '');
     row.innerHTML =
       `<span class="recent-name">${escapeHtml(j.name)}</span>` +
       `<span class="badge ${stateCls}">${t(STATE_KEYS[j.state] || 'state.uploaded')}</span>` +
       `<span class="recent-time dim">${time}</span><span class="grow"></span>`;
+    row.querySelector('.recent-name').title = j.name;
+    if (j.origin === 'mcp') {
+      const origin = document.createElement('span');
+      origin.className = 'badge';
+      origin.textContent = t('recent.mcp');
+      row.insertBefore(origin, row.querySelector('.recent-time'));
+    }
     const btnView = document.createElement('md-text-button');
     btnView.textContent = t('recent.view');
     btnView.addEventListener('click', () => restoreJob(j.id));
@@ -325,27 +443,41 @@ async function loadRecent() {
     }
     list.appendChild(row);
   }
+  syncControls();
+  const selected = jobs.find((job) => job.id === state.jobId);
+  if (!busy() && selected && Number.isInteger(selected.generation) && selected.generation !== state.jobGeneration) {
+    await restoreJob(selected.id);
+  } else if (!busy() && state.jobId && !selected) {
+    clearFile();
+  }
 }
 
 async function restoreJob(id) {
+  if (busy()) return;
+  state.restoring = true;
+  syncControls();
   let snap;
-  try { snap = await api.job(id); } catch { return; }
+  try { snap = await api.job(id); } catch (e) {
+    state.restoring = false;
+    syncControls();
+    toast(String(e));
+    return;
+  }
+  ++state.uploadToken;
+  if (state.es) { state.es.close(); state.es = null; }
   state.jobId = id;
+  state.jobGeneration = snap.generation ?? 0;
   state.file = { name: snap.name, size: 0 };
   $('fileName').textContent = snap.name;
   $('fileSize').textContent = '';
   $('filebar').hidden = false;
-  $('btnRun').disabled = false;
-  $('btnRerun').disabled = false;
   hideResult();
   setProgressIdle();
   if (snap.state === 'running') {
     state.running = true;
-    $('btnRun').disabled = true;
-    $('btnCancel').hidden = false;
     $('progressWrap').hidden = false;
     $('progress').setAttribute('indeterminate', '');
-    $('stageLabel').textContent = t('stage.decompile');
+    state.stageKey = 'state.running';
     connectSSE();
   } else if (snap.state === 'done') {
     state.result = snap.result || {};
@@ -353,24 +485,57 @@ async function restoreJob(id) {
     $('progressWrap').hidden = false;
     $('progress').value = 1;
     $('stagePercent').textContent = '100%';
-    $('stageLabel').textContent = t('state.done');
+    state.stageKey = 'state.done';
   } else {
     $('progressWrap').hidden = false;
-    $('stageLabel').textContent = t(STATE_KEYS[snap.state] || 'state.error');
-    $('stageDetail').textContent = friendlyError(snap.error);
+    state.stageKey = STATE_KEYS[snap.state] || 'state.error';
+    state.stageError = snap.error || '';
+    if (!snap.error) $('stageDetail').textContent = '';
   }
+  state.restoring = false;
+  renderStage();
+  syncControls();
 }
 
 async function cleanupJob(id) {
+  if (busy()) return;
+  state.cleaning = true;
+  syncControls();
   try {
     await api.cleanupJob(id);
   } catch (e) {
     toast(String(e));
     return;
+  } finally {
+    state.cleaning = false;
+    syncControls();
   }
   toast(t('recent.cleaned'));
   if (state.jobId === id) clearFile();
   loadRecent();
+}
+
+async function cleanupAll() {
+  if (busy()) return;
+  state.cleaning = true;
+  syncControls();
+  toast(t('recent.cleaning'));
+  let count = 0;
+  try {
+    const data = await api.jobs();
+    for (const job of data.jobs || []) {
+      if (job.state === 'running') continue;
+      await api.cleanupJob(job.id);
+      count++;
+      if (state.jobId === job.id) clearFile();
+    }
+    toast(t('recent.cleaned_count', { count }));
+  } catch (e) { toast(String(e)); }
+  finally {
+    state.cleaning = false;
+    await loadRecent();
+    syncControls();
+  }
 }
 
 function escapeHtml(s) {
@@ -380,13 +545,22 @@ function escapeHtml(s) {
 
 /* ───────── 主题 / 语言 / 种子色 ───────── */
 function renderSeedMenu() {
-  const menu = $('seedMenu');
+  const menu = $('seedSwatches');
   menu.innerHTML = '';
   for (const s of SEEDS) {
-    const sw = document.createElement('span');
+    const sw = document.createElement('md-icon-button');
     sw.className = 'seed-swatch' + (getSeed().toLowerCase() === s.color.toLowerCase() ? ' active' : '');
-    sw.style.background = s.color;
-    sw.addEventListener('click', () => { setSeed(s.color); renderSeedMenu(); menu.hidden = true; });
+    const dot = document.createElement('span');
+    dot.className = 'seed-dot';
+    dot.style.background = s.color;
+    sw.appendChild(dot);
+    sw.setAttribute('aria-label', t('theme.color', { color: s.color }));
+    sw.setAttribute('aria-pressed', String(getSeed().toLowerCase() === s.color.toLowerCase()));
+    sw.addEventListener('click', () => {
+      setSeed(s.color); renderSeedMenu(); $('seedMenu').hidden = true;
+      $('btnSeed').setAttribute('aria-expanded', 'false');
+      $('btnSeed').focus();
+    });
     menu.appendChild(sw);
   }
 }
@@ -395,11 +569,16 @@ function refreshThemeButton() {
   const mode = localStorage.getItem('pykc-theme') || 'auto';
   const icon = mode === 'light' ? 'light_mode' : mode === 'dark' ? 'dark_mode' : 'brightness_auto';
   $('btnTheme').querySelector('.i').innerHTML = iconSvg(icon);
-  $('btnTheme').setAttribute('data-tip', t(`theme.${mode === 'auto' ? 'auto' : mode}`));
+  $('btnTheme').setAttribute('data-tip', `theme.${mode}`);
+  applyStaticText();
 }
 
 function refreshLangButton() {
   $('langLabel').textContent = getLang() === 'zh' ? 'EN' : '中';
+}
+
+function refreshFooter() {
+  $('foot').textContent = t('app.foot') + (state.version ? ' · v' + state.version : '');
 }
 
 /* ───────── 绑定 ───────── */
@@ -407,13 +586,16 @@ function wire() {
   const dz = $('dropzone');
   const input = $('fileInput');
 
-  $('btnBrowse').addEventListener('click', (e) => { e.stopPropagation(); input.click(); });
-  dz.addEventListener('click', () => input.click());
-  dz.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') input.click(); });
+  const browse = () => { if (!$('btnBrowse').disabled) input.click(); };
+  $('btnBrowse').addEventListener('click', (e) => { e.stopPropagation(); browse(); });
+  dz.addEventListener('click', browse);
+  dz.addEventListener('keydown', (e) => {
+    if (e.target === dz && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); browse(); }
+  });
   input.addEventListener('change', () => { if (input.files[0]) setFile(input.files[0]); input.value = ''; });
 
   ['dragenter', 'dragover'].forEach((n) => dz.addEventListener(n, (e) => {
-    e.preventDefault(); dz.classList.add('dragover');
+    e.preventDefault(); if (!$('btnBrowse').disabled) dz.classList.add('dragover');
   }));
   ['dragleave', 'drop'].forEach((n) => dz.addEventListener(n, (e) => {
     e.preventDefault(); dz.classList.remove('dragover');
@@ -424,11 +606,19 @@ function wire() {
   });
 
   $('btnClearFile').addEventListener('click', clearFile);
-  $('btnRun').addEventListener('click', () => { toast(t('toast.started')); startJob({ mode: 'auto' }); });
+  $('btnRun').addEventListener('click', () => startJob({ mode: 'auto' }));
   $('btnCancel').addEventListener('click', async () => {
-    if (state.jobId) { try { await api.cancelJob(state.jobId); } catch { /* pass */ } }
+    if (!state.running || state.canceling) return;
+    state.canceling = true;
+    syncControls();
+    try { await api.cancelJob(state.jobId); } catch (e) {
+      state.canceling = false;
+      syncControls();
+      toast(String(e));
+    }
   });
   $('btnRerun').addEventListener('click', rerunManual);
+  $('btnCleanAll').addEventListener('click', cleanupAll);
 
   $('dlSource').addEventListener('click', () => {
     if (state.jobId) window.location.href = api.downloadUrl(state.jobId, 'source');
@@ -439,17 +629,26 @@ function wire() {
 
   $('btnCopy').addEventListener('click', async () => {
     try { await navigator.clipboard.writeText($('previewCode').textContent); toast(t('preview.copied')); }
-    catch { /* 剪贴板不可用时静默 */ }
+    catch { toast(t('preview.copy_failed')); }
+  });
+  $('btnCopyMcp').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText($('mcpUrl').textContent); toast(t('mcp.copied')); }
+    catch { toast(t('preview.copy_failed')); }
   });
 
   $('btnTheme').addEventListener('click', () => { cycleThemeMode(); refreshThemeButton(); });
   $('btnSeed').addEventListener('click', () => {
     renderSeedMenu();
     $('seedMenu').hidden = !$('seedMenu').hidden;
+    $('btnSeed').setAttribute('aria-expanded', String(!$('seedMenu').hidden));
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { $('seedMenu').hidden = true; $('btnSeed').setAttribute('aria-expanded', 'false'); }
   });
   document.addEventListener('click', (e) => {
     if (!$('seedMenu').hidden && !e.target.closest('.seed-menu') && !e.target.closest('#btnSeed')) {
       $('seedMenu').hidden = true;
+      $('btnSeed').setAttribute('aria-expanded', 'false');
     }
   });
 
@@ -458,9 +657,14 @@ function wire() {
     applyStaticText();
     refreshLangButton();
     refreshThemeButton();
-    setProgressIdle();
-    loadTools();
-    if (state.result) renderResult();
+    renderStage();
+    syncControls();
+    renderTools();
+    renderSeedMenu();
+    refreshFooter();
+    refreshBrandText();
+    loadRecent();
+    if (state.result && !$('resultCard').hidden) renderResult();
   });
 }
 
@@ -468,17 +672,31 @@ function wire() {
 async function boot() {
   hydrateIcons();
   initTheme();
+  initBrand().catch(() => { /* static SVG remains available */ });
   refreshThemeButton();
   refreshLangButton();
   applyStaticText();
   wire();
   setProgressIdle();
+  syncControls();
+  refreshFooter();
 
   api.version().then((v) => {
     $('ver').textContent = 'v' + v.version;
-    $('foot').textContent = `${t('app.foot')} · v${v.version}`;
+    state.version = v.version;
+    refreshFooter();
+    if (v.mcp?.path === '/mcp') {
+      $('mcpUrl').textContent = location.origin + v.mcp.path;
+      $('mcpStatus').hidden = false;
+    }
   }).catch(() => { /* 后端没起也不白屏 */ });
   loadTools();
+  loadRecent();
+  setInterval(() => {
+    if (document.visibilityState === 'visible' && !busy() && !$('selUnpacker').open && !$('selDecompiler').open && !document.activeElement?.closest('#recentList')) {
+      loadRecent();
+    }
+  }, 5000);
 }
 
 boot();
